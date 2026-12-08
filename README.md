@@ -232,6 +232,11 @@ templates/voice.md      core voice template, one filled copy per profile in the 
 - New fleet actions: `record_event`, `pending_onboarding`, `onboarding_done`. New profile columns:
   `linkedin_url`, `bni_member`, `bni_url`, `chapter`, `onboarding`.
 - Scheduled tasks for publishing, drafting, re-scoring and onboarding, with a Haiku/Sonnet model split.
+- Dashboard is one URL with a left sidebar (Dashboard, Outreach inbox, Needs your OK, Ready to go out, Activity,
+  Add profile, Profiles, and a "Connections & follows" dropdown). Home now shows outreach KPIs, the sends vs
+  replies chart, account health and the funnel next to posts and reach. `/lead/<id>` shows one person: status
+  badges, timeline, messages, replies and a plain-language next step. Outreach: follow, connect, reply and
+  meeting (with date) are marked by hand from the Update status menu.
 - Known issue: if one publish run misses a post, the next run publishes the oldest one and the queue stays one
   behind until a free run. Backlog is visible as approved posts with past slots.
 

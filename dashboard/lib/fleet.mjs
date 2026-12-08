@@ -754,3 +754,18 @@ export async function outreachAnalytics(days = 14) {
   const replies = await query(`SELECT (detail->>'prospect_id')::int AS prospect_id, detail->>'note' AS note, at FROM events WHERE kind='reply'`);
   return { days: d, daily, replyDaily, cur, health, leads, msgs, replies };
 }
+
+export async function navLeads() {
+  return query(`SELECT pr.id, pr.name, pr.company, pr.status, pr.followed_at, pr.connected_at, pr.meeting_at, p.slug AS profile_slug, p.name AS profile
+      FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
+     WHERE pr.followed_at IS NOT NULL OR pr.status IN ('connected','messaged','replied') OR pr.meeting_at IS NOT NULL
+     ORDER BY p.id, COALESCE(pr.connected_at, pr.followed_at, pr.created_at) DESC LIMIT 100`);
+}
+
+export async function leadDetail(id) {
+  const pr = await query(`SELECT pr.*, p.name AS profile, p.slug AS profile_slug, p.sells FROM prospects pr LEFT JOIN profiles p ON p.id=pr.owner_profile_id WHERE pr.id=$1`, [Number(id) || 0]);
+  if (!pr.length) throw new FleetError("not found", 404);
+  const msgs = await query(`SELECT id, kind, body, approval, sent_at, due_at, created_at, humanizer_score FROM drafts WHERE prospect_id=$1 AND approval<>'rejected' ORDER BY created_at`, [pr[0].id]);
+  const replies = await query(`SELECT detail->>'note' AS note, at FROM events WHERE kind='reply' AND (detail->>'prospect_id')::int=$1 ORDER BY at`, [pr[0].id]);
+  return { lead: pr[0], msgs, replies };
+}

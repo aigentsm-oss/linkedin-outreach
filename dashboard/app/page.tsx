@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSession } from "../lib/guard";
-import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary, statsHistory } from "../lib/fleet.mjs";
+import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary, statsHistory, outreachAnalytics } from "../lib/fleet.mjs";
+import OutreachOverview from "./components/OutreachOverview";
 import AutoApprove from "./components/AutoApprove";
 import Spark from "./components/Spark";
 import Nav from "./components/Nav";
@@ -19,9 +20,9 @@ function nextStep(r: any): string {
   return "Run /li-fleet-run for the next batch of connection notes.";
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: { days?: string } }) {
   requireSession();
-  const [rows, waiting, ready, overlap, auto, posts, m, reach]: [any[], any[], any[], any, boolean, any[], any, any[]] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary(), statsHistory()]);
+  const [rows, waiting, ready, overlap, auto, posts, m, reach, oa]: [any[], any[], any[], any, boolean, any[], any, any[], any] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary(), statsHistory(), outreachAnalytics(Number(searchParams.days) || 14)]);
   const clean = Object.values(overlap).every((v) => v === 0);
 
   return (
@@ -101,6 +102,10 @@ export default async function Home() {
           <Stat label="People who replied" value={sum(rows, "replies")} />
           <Stat label="Posts live on LinkedIn" value={sum(rows, "posts_published")} />
         </div>
+
+        <h2>Outreach</h2>
+        <OutreachOverview a={oa} base="/" />
+        <p><Link href="/outreach" className="btn">Open the outreach inbox</Link></p>
 
         <h2>Posts</h2>
         <div className="card">
