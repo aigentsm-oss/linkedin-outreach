@@ -160,7 +160,7 @@ unapproved post is never listed. Run this phase first each time, before drafting
    built-in browser: signed in as this profile (name matches, "Edit intro" present, slug
    matches). Any other account: stop. Never publish from the wrong account.
 3. **Which posts go now.** Only a post whose `slot_at` has arrived (or that has no slot).
-   **At most one post per profile per 24 hours**, and never a post that is not at the front
+   **One post per run** (there is no per-day limit; the owner removed the 24-hour rule), and never a post that is not at the front
    of the approved list. A later slot waits for the next run. Do not wait or sleep inside
    a run.
 4. **Publish one post.** Open `linkedin.com/feed/`, open the "Start a post" composer,
@@ -192,7 +192,7 @@ what was refused.
 ## Never
 
 - Never publish a post that is not on the approved list, never publish one twice, and
-  never more than one post per profile per 24 hours.
+  never more than one post per run.
 - Never comment on anyone else's post, react, repost, tag or mention people, send a
   message, invite or connection request, or edit any other part of the profile. Comments
   you drafted for other people's posts stay drafts that the human posts.

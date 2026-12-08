@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireSession } from "../lib/guard";
-import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary } from "../lib/fleet.mjs";
+import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary, statsHistory } from "../lib/fleet.mjs";
 import AutoApprove from "./components/AutoApprove";
+import Spark from "./components/Spark";
 import Nav from "./components/Nav";
 import { ScoreBar, Step, Stat } from "./components/ui";
 
@@ -20,7 +21,7 @@ function nextStep(r: any): string {
 
 export default async function Home() {
   requireSession();
-  const [rows, waiting, ready, overlap, auto, posts, m]: [any[], any[], any[], any, boolean, any[], any] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary()]);
+  const [rows, waiting, ready, overlap, auto, posts, m, reach]: [any[], any[], any[], any, boolean, any[], any, any[]] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary(), statsHistory()]);
   const clean = Object.values(overlap).every((v) => v === 0);
 
   return (
@@ -59,6 +60,24 @@ export default async function Home() {
           <Stat label="Avg human score" value={m.avg_human} hint="posts need 70 or more" />
           <Stat label="Done by Claude (7 days)" value={m.events_7d} hint={`${m.auto_7d} approved automatically`} />
         </div>
+        <h2>Reach</h2>
+        {reach.length === 0 ? (
+          <div className="card empty"><b>Reach numbers appear here.</b><p className="muted" style={{ margin: "8px 0 0" }}>Claude reads profile views, post impressions and search appearances from LinkedIn every 3 hours and charts them.</p></div>
+        ) : reach.map((r: any) => {
+          const pts = r.points || [], last = pts[pts.length - 1] || {};
+          const tiles: [string, string, string][] = [["Profile views", "views", "#0a66c2"], ["Post impressions", "imp", "#7c3aed"], ["Search appearances", "search", "#16794a"]];
+          return (
+            <div className="stats" key={r.slug}>
+              {tiles.map(([label, k, color]) => (
+                <div className="stat" key={k}>
+                  <div className="statvalue">{last[k] ?? "-"}</div>
+                  <div className="statlabel">{label} <span className="muted">Â· {r.name}</span></div>
+                  <Spark values={pts.map((x: any) => Number(x[k]) || 0)} color={color} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
         {m.scores.map((s: any) => (
           <div className="card" key={s.slug}>
             <div className="row"><b className="grow">{s.name}: profile score over time</b><span className="muted">{(s.history || []).join(" > ")}</span></div>

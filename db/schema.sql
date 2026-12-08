@@ -23,6 +23,9 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bni_url TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chapter TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS onboarding TEXT NOT NULL DEFAULT 'active';
 
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS followed_at TIMESTAMPTZ;
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS meeting_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS profile_audits (
   id          SERIAL PRIMARY KEY,
   profile_id  INT NOT NULL REFERENCES profiles(id),
@@ -135,6 +138,17 @@ CREATE TABLE IF NOT EXISTS events (
   at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS profile_stats (
+  id                  SERIAL PRIMARY KEY,
+  profile_id          INT NOT NULL REFERENCES profiles(id),
+  profile_views       INT,
+  post_impressions    INT,
+  search_appearances  INT,
+  followers           INT,
+  taken_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS profile_stats_idx ON profile_stats(profile_id, taken_at);
+
 CREATE TABLE IF NOT EXISTS settings (
   key    TEXT PRIMARY KEY,
   value  TEXT NOT NULL,
@@ -154,3 +168,4 @@ ALTER TABLE posts             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engagements       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE settings          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE profile_stats      ENABLE ROW LEVEL SECURITY;

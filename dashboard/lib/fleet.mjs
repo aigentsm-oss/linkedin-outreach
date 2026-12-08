@@ -518,7 +518,17 @@ async function onboardingDone(b) {
   return { ok: true };
 }
 
+async function recordStats(b) {
+  const p = await getProfile(b.slug);
+  const n = (v) => (v === undefined || v === null || v === "" || Number.isNaN(Number(v)) ? null : Math.max(0, Math.round(Number(v))));
+  await query("INSERT INTO profile_stats (profile_id, profile_views, post_impressions, search_appearances, followers) VALUES ($1,$2,$3,$4,$5)",
+    [p.id, n(b.profile_views), n(b.post_impressions), n(b.search_appearances), n(b.followers)]);
+  await log(p.id, "stats", { note: `views ${n(b.profile_views) ?? "-"}, impressions ${n(b.post_impressions) ?? "-"}, searches ${n(b.search_appearances) ?? "-"}` });
+  return { recorded: true };
+}
+
 const FLEET = {
+  record_stats: recordStats,
   record_event: recordEvent,
   pending_onboarding: pendingOnboarding,
   onboarding_done: onboardingDone,
@@ -590,6 +600,18 @@ async function markSent(b) {
 }
 
 const UI = {
+  async mark_followed(b) {
+    const r = await query("UPDATE prospects SET followed_at=COALESCE(followed_at, now()) WHERE id=$1 RETURNING id", [Number(b.prospect_id) || 0]);
+    if (!r.length) throw new FleetError("person not found", 404);
+    return { ok: true };
+  },
+  async mark_meeting(b) {
+    const when = b.at ? new Date(b.at) : null;
+    if (b.at && Number.isNaN(when.getTime())) throw new FleetError("Pick a valid date and time", 422);
+    const r = await query("UPDATE prospects SET meeting_at=$2 WHERE id=$1 RETURNING id", [Number(b.prospect_id) || 0, when ? when.toISOString() : null]);
+    if (!r.length) throw new FleetError("person not found", 404);
+    return { ok: true };
+  },
   // The owner gives the LinkedIn profile and (optionally) the BNI details. No passwords are ever collected:
   // signing in stays in the owner's own browser. Claude's scheduled worker picks up 'requested' profiles.
   async onboard_profile(b) {
@@ -679,4 +701,20 @@ export async function metricsSummary() {
                                 FROM posts WHERE status IN ('posted','measured') AND posted_at >= now() - interval '7 days'
                                GROUP BY 1, date_trunc('day', posted_at) ORDER BY date_trunc('day', posted_at)`);
   return { ...t, scores, ...ev, perDay };
+}
+
+export async function statsHistory() {
+  return query(`SELECT p.slug, p.name,
+      json_agg(json_build_object('t', s.taken_at, 'views', s.profile_views, 'imp', s.post_impressions, 'search', s.search_appearances, 'followers', s.followers) ORDER BY s.taken_at) AS points
+    FROM profiles p JOIN profile_stats s ON s.profile_id=p.id
+   WHERE s.taken_at >= now() - interval '14 days' GROUP BY p.slug, p.name`);
+}
+
+export async function outreachBoard() {
+  const rows = await query(`SELECT d.id, d.kind, d.body, d.approval, d.due_at, d.sent_at, d.created_at,
+      pr.id AS prospect_id, pr.name AS who, pr.company, pr.role, pr.url, pr.status AS prospect_status, pr.followed_at, pr.meeting_at, p.name AS profile
+    FROM drafts d JOIN prospects pr ON pr.id=d.prospect_id JOIN profiles p ON p.id=d.profile_id
+   WHERE d.approval <> 'rejected' ORDER BY pr.id, d.created_at`);
+  const funnel = await query("SELECT status, count(*)::int AS n FROM prospects WHERE owner_profile_id IS NOT NULL GROUP BY status");
+  return { rows, funnel };
 }

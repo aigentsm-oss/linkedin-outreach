@@ -62,7 +62,7 @@ Roles are decided by **data, never by a person's name**. Read the sender entries
    **Two exceptions, both only with the user signed in as that profile in the
    built-in browser:** (a) step 2c: Claude reads the profile's own page once and edits
    only its **headline and About**; (b) `/li-fleet-posts` step 10: Claude **publishes
-   posts the human approved in the dashboard**, at most one per profile per 24 hours,
+   posts the human approved in the dashboard**, one per run, no per-day limit,
    plus that post's own first comment. No scraping of other people's pages, no
    searches, no other fields, and never an invite, message or connection request.
 4. **If `fleet.py` returns an error, report it and stop that item.** The server
