@@ -278,7 +278,7 @@ async function dueFollowups(b) {
 }
 
 async function stopProspect(prospect_id, status, why) {
-  await query("UPDATE prospects SET status=$2 WHERE id=$1", [prospect_id, status]);
+  await query("UPDATE prospects SET status=$2, replied_at = CASE WHEN $2='replied' THEN COALESCE(replied_at, now()) ELSE replied_at END WHERE id=$1", [prospect_id, status]);
   await query("UPDATE drafts SET approval='rejected', reject_reason=$2 WHERE prospect_id=$1 AND sent_at IS NULL AND approval<>'rejected'", [prospect_id, why]);
 }
 
@@ -642,7 +642,7 @@ const UI = {
   reject: (b) => setApproval(b, "rejected"),
   mark_sent: markSent,
   async mark_connected(b) {
-    const r = await query("UPDATE prospects SET status='connected' WHERE id=$1 AND status='invited' RETURNING id", [Number(b.prospect_id) || 0]);
+    const r = await query("UPDATE prospects SET status='connected', connected_at=COALESCE(connected_at, now()) WHERE id=$1 AND status='invited' RETURNING id", [Number(b.prospect_id) || 0]);
     if (!r.length) throw new FleetError("prospect must be 'invited' first", 409);
     return { ok: true };
   },
@@ -717,4 +717,40 @@ export async function outreachBoard() {
    WHERE d.approval <> 'rejected' ORDER BY pr.id, d.created_at`);
   const funnel = await query("SELECT status, count(*)::int AS n FROM prospects WHERE owner_profile_id IS NOT NULL GROUP BY status");
   return { rows, funnel };
+}
+
+export async function outreachAnalytics(days = 14) {
+  const d = [7, 14, 30].includes(days) ? days : 14;
+  const daily = await query(`SELECT to_char(day, 'YYYY-MM-DD') AS day,
+      COALESCE(sum(CASE WHEN kind='invite' THEN 1 ELSE 0 END),0)::int AS invites,
+      COALESCE(sum(CASE WHEN kind<>'invite' THEN 1 ELSE 0 END),0)::int AS messages
+    FROM (SELECT date_trunc('day', sent_at) AS day, kind FROM drafts WHERE sent_at >= now() - ($1 || ' days')::interval) x
+    GROUP BY day ORDER BY day`, [String(d)]);
+  const replyDaily = await query(`SELECT to_char(date_trunc('day', replied_at), 'YYYY-MM-DD') AS day, count(*)::int AS n
+      FROM prospects WHERE replied_at >= now() - ($1 || ' days')::interval GROUP BY 1`, [String(d)]);
+  const [cur] = await query(`SELECT
+      (SELECT count(*)::int FROM drafts WHERE kind='invite' AND sent_at >= now() - interval '7 days') AS inv7,
+      (SELECT count(*)::int FROM drafts WHERE kind='invite' AND sent_at >= now() - interval '14 days' AND sent_at < now() - interval '7 days') AS inv_prev,
+      (SELECT count(*)::int FROM drafts WHERE kind<>'invite' AND sent_at >= now() - interval '7 days') AS msg7,
+      (SELECT count(*)::int FROM drafts WHERE kind<>'invite' AND sent_at >= now() - interval '14 days' AND sent_at < now() - interval '7 days') AS msg_prev,
+      (SELECT count(*)::int FROM prospects WHERE connected_at >= now() - interval '7 days') AS acc7,
+      (SELECT count(*)::int FROM prospects WHERE connected_at >= now() - interval '14 days' AND connected_at < now() - interval '7 days') AS acc_prev,
+      (SELECT count(*)::int FROM prospects WHERE replied_at >= now() - interval '7 days') AS rep7,
+      (SELECT count(*)::int FROM prospects WHERE replied_at >= now() - interval '14 days' AND replied_at < now() - interval '7 days') AS rep_prev,
+      (SELECT count(*)::int FROM drafts WHERE kind='invite' AND sent_at IS NOT NULL) AS invites,
+      (SELECT count(*)::int FROM prospects WHERE status IN ('connected','messaged','replied')) AS accepted,
+      (SELECT count(*)::int FROM drafts WHERE kind<>'invite' AND sent_at IS NOT NULL) AS messages,
+      (SELECT count(DISTINCT prospect_id)::int FROM drafts WHERE kind='dm1' AND sent_at IS NOT NULL) AS dm1,
+      (SELECT count(DISTINCT prospect_id)::int FROM drafts WHERE kind IN ('fu1','fu2') AND sent_at IS NOT NULL) AS fu,
+      (SELECT count(*)::int FROM prospects WHERE status='replied') AS replies,
+      (SELECT count(*)::int FROM prospects WHERE meeting_at IS NOT NULL) AS meetings,
+      (SELECT COALESCE(sum(v),0)::int FROM (SELECT DISTINCT ON (profile_id) profile_views AS v FROM profile_stats ORDER BY profile_id, taken_at DESC) z) AS views`);
+  const health = await query(`SELECT p.name, p.score, p.outreach_unlock, p.daily_invite_cap,
+      (SELECT count(*)::int FROM drafts x WHERE x.profile_id=p.id AND x.kind='invite' AND x.approval<>'rejected' AND x.created_at >= date_trunc('day', now())) AS invites_today
+      FROM profiles p ORDER BY p.id`);
+  const leads = await query(`SELECT pr.id, pr.name, pr.company, pr.role, pr.url, pr.status, pr.followed_at, pr.meeting_at, pr.connected_at, pr.replied_at, p.name AS profile
+      FROM prospects pr LEFT JOIN profiles p ON p.id=pr.owner_profile_id WHERE pr.owner_profile_id IS NOT NULL ORDER BY pr.id DESC LIMIT 200`);
+  const msgs = await query(`SELECT prospect_id, kind, body, approval, sent_at, due_at, created_at FROM drafts WHERE approval<>'rejected' ORDER BY created_at`);
+  const replies = await query(`SELECT (detail->>'prospect_id')::int AS prospect_id, detail->>'note' AS note, at FROM events WHERE kind='reply'`);
+  return { days: d, daily, replyDaily, cur, health, leads, msgs, replies };
 }
