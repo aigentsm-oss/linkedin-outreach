@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireSession } from "../lib/guard";
-import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts } from "../lib/fleet.mjs";
+import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary } from "../lib/fleet.mjs";
 import AutoApprove from "./components/AutoApprove";
 import Nav from "./components/Nav";
 import { ScoreBar, Step, Stat } from "./components/ui";
@@ -20,7 +20,7 @@ function nextStep(r: any): string {
 
 export default async function Home() {
   requireSession();
-  const [rows, waiting, ready, overlap, auto, posts]: [any[], any[], any[], any, boolean, any[]] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts()]);
+  const [rows, waiting, ready, overlap, auto, posts, m]: [any[], any[], any[], any, boolean, any[], any] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary()]);
   const clean = Object.values(overlap).every((v) => v === 0);
 
   return (
@@ -50,6 +50,31 @@ export default async function Home() {
             <span className="btn">See them</span>
           </Link>
         )}
+
+        <h2>This week</h2>
+        <div className="stats">
+          <Stat label="Posts live" value={m.live} hint={`${m.live_7d} in the last 7 days`} />
+          <Stat label="Posts scheduled" value={m.scheduled} />
+          <Stat label="Impressions" value={m.impressions} hint={`${m.reactions} reactions, ${m.comments} comments`} />
+          <Stat label="Avg human score" value={m.avg_human} hint="posts need 70 or more" />
+          <Stat label="Done by Claude (7 days)" value={m.events_7d} hint={`${m.auto_7d} approved automatically`} />
+        </div>
+        {m.scores.map((s: any) => (
+          <div className="card" key={s.slug}>
+            <div className="row"><b className="grow">{s.name}: profile score over time</b><span className="muted">{(s.history || []).join(" > ")}</span></div>
+            <svg viewBox="0 0 200 40" width="100%" height="48" preserveAspectRatio="none" aria-hidden="true">
+              <line x1="0" x2="200" y1="12" y2="12" stroke="#999" strokeDasharray="3 3" />
+              <polyline fill="none" stroke="#2563eb" strokeWidth="2" points={(s.history || []).map((v: number, i: number, a: number[]) => `${a.length > 1 ? (i * 200) / (a.length - 1) : 100},${40 - (Math.min(100, v) * 40) / 100}`).join(" ")} />
+            </svg>
+            <div className="muted">Dashed line = 70, where outreach unlocks.</div>
+          </div>
+        ))}
+        {rows.filter((r) => r.onboarding === "requested").map((r) => (
+          <div className="callout warn" key={r.slug}>
+            <div className="calloutnum">...</div>
+            <div className="grow"><div className="calloutTitle">{r.name} is waiting to be set up</div><div className="muted">Claude picks it up within the hour. Sign in to that LinkedIn account in the Claude browser when asked.</div></div>
+          </div>
+        ))}
 
         <div className="stats">
           <Stat label="People in your outreach list" value={sum(rows, "prospects")} />

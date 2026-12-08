@@ -11,6 +11,8 @@ export default async function Nav() {
         <Link href="/approvals">
           Needs your OK {waiting.length > 0 && <span className="badge">{waiting.length}</span>}
         </Link>
+        <Link href="/activity">Activity</Link>
+        <Link href="/onboard">Add profile</Link>
         <Link href="/todo">
           Ready to go out {ready.length > 0 && <span className="badge calm">{ready.length}</span>}
         </Link>

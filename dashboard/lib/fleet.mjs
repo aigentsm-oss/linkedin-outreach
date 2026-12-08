@@ -407,7 +407,7 @@ async function recordPosted(b) {
 
 export async function overview() {
   return query(`
-    SELECT p.slug, p.name, p.score, p.outreach_unlock, p.daily_invite_cap, p.weekly_post_target,
+    SELECT p.slug, p.name, p.onboarding, p.linkedin_url, p.score, p.outreach_unlock, p.daily_invite_cap, p.weekly_post_target,
       (SELECT count(*)::int FROM prospects x WHERE x.owner_profile_id=p.id) AS prospects,
       (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.approval='pending') AS drafts_pending,
       (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.approval='approved' AND d.sent_at IS NULL) AS drafts_to_send,
@@ -499,7 +499,29 @@ async function getProfileAction(b) {
 
 // ---------- the two doors ----------
 
+async function recordEvent(b) {
+  const kind = String(b.kind || "").slice(0, 40);
+  if (!/^[a-z_]+$/.test(kind)) throw new FleetError("kind must be lowercase letters and underscores");
+  const p = b.slug ? await getProfile(b.slug) : null;
+  await log(p ? p.id : null, kind, { note: String(b.note || "").slice(0, 400), ok: b.ok !== false });
+  return { recorded: true };
+}
+
+async function pendingOnboarding() {
+  return { profiles: await query("SELECT slug,name,linkedin_url,bni_member,bni_url,chapter,sells,audience FROM profiles WHERE onboarding='requested' ORDER BY id") };
+}
+
+async function onboardingDone(b) {
+  const p = await getProfile(b.slug);
+  await query("UPDATE profiles SET onboarding='active' WHERE id=$1", [p.id]);
+  await log(p.id, "onboarded", {});
+  return { ok: true };
+}
+
 const FLEET = {
+  record_event: recordEvent,
+  pending_onboarding: pendingOnboarding,
+  onboarding_done: onboardingDone,
   profile_upsert: profileUpsert,
   profile_get: getProfileAction,
   audit_record: auditRecord,
@@ -568,6 +590,27 @@ async function markSent(b) {
 }
 
 const UI = {
+  // The owner gives the LinkedIn profile and (optionally) the BNI details. No passwords are ever collected:
+  // signing in stays in the owner's own browser. Claude's scheduled worker picks up 'requested' profiles.
+  async onboard_profile(b) {
+    const li = String(b.linkedin_url || "").trim();
+    const m = li.match(/^https:\/\/(www\.)?linkedin\.com\/in\/([A-Za-z0-9%_-]+)\/?/i);
+    if (!m) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
+    const name = String(b.name || "").trim();
+    if (name.length < 2) throw new FleetError("Enter the name as it appears on LinkedIn", 422);
+    const bniUrl = String(b.bni_url || "").trim();
+    if (bniUrl && !/^https:\/\//i.test(bniUrl)) throw new FleetError("The BNI link must start with https://", 422);
+    const slug = (b.slug ? String(b.slug) : name.split(/\s+/)[0]).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "profile";
+    const exists = await query("SELECT id FROM profiles WHERE slug=$1 OR linkedin_url=$2", [slug, li]);
+    if (exists.length) throw new FleetError("This profile is already in the fleet", 409);
+    const r = await query(
+      `INSERT INTO profiles (slug,name,sells,audience,timezone,linkedin_url,bni_member,bni_url,chapter,onboarding)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'requested') RETURNING id`,
+      [slug, name, String(b.sells || "").slice(0, 300), String(b.audience || "").slice(0, 200), String(b.timezone || "Asia/Kolkata"), li, !!b.bni_member, bniUrl || null, String(b.chapter || "").slice(0, 80) || null]
+    );
+    await log(r[0].id, "onboard_requested", { slug, bni_member: !!b.bni_member });
+    return { ok: true, slug };
+  },
   async set_auto_approve(b) {
     const v = b.on ? "on" : "off";
     await query("INSERT INTO settings (key,value,set_at) VALUES ('auto_approve',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [v]);
@@ -610,4 +653,30 @@ export async function recentPosts() {
   return query(`SELECT q.id, p.name, p.slug, q.theme, q.status, q.slot_at, q.posted_at, q.post_url, left(q.body, 90) AS preview
                   FROM posts q JOIN profiles p ON p.id=q.profile_id
                  ORDER BY COALESCE(q.posted_at, q.slot_at, q.created_at) DESC LIMIT 8`);
+}
+
+export async function activityFeed(limit = 60) {
+  return query(`SELECT e.id, e.kind, e.detail, e.at, p.name AS profile
+                  FROM events e LEFT JOIN profiles p ON p.id=e.profile_id ORDER BY e.at DESC, e.id DESC LIMIT $1`, [limit]);
+}
+
+export async function metricsSummary() {
+  const [t] = await query(`
+    SELECT
+      count(*) FILTER (WHERE status IN ('posted','measured'))::int AS live,
+      count(*) FILTER (WHERE status='approved')::int AS scheduled,
+      count(*) FILTER (WHERE status IN ('posted','measured') AND posted_at >= now() - interval '7 days')::int AS live_7d,
+      COALESCE(round(avg(humanizer_score)::numeric,1),0) AS avg_human,
+      COALESCE(sum((metrics->>'impressions')::numeric),0)::int AS impressions,
+      COALESCE(sum((metrics->>'reactions')::numeric),0)::int AS reactions,
+      COALESCE(sum((metrics->>'comments')::numeric),0)::int AS comments
+    FROM posts`);
+  const scores = await query(`SELECT p.slug, p.name, json_agg(a.score ORDER BY a.created_at) AS history
+                                FROM profiles p JOIN profile_audits a ON a.profile_id=p.id GROUP BY p.slug, p.name`).catch(() => []);
+  const [ev] = await query(`SELECT count(*) FILTER (WHERE at >= now() - interval '7 days')::int AS events_7d,
+                                   count(*) FILTER (WHERE kind='auto_approved' AND at >= now() - interval '7 days')::int AS auto_7d FROM events`);
+  const perDay = await query(`SELECT to_char(date_trunc('day', posted_at), 'DD Mon') AS day, count(*)::int AS n
+                                FROM posts WHERE status IN ('posted','measured') AND posted_at >= now() - interval '7 days'
+                               GROUP BY 1, date_trunc('day', posted_at) ORDER BY date_trunc('day', posted_at)`);
+  return { ...t, scores, ...ev, perDay };
 }
