@@ -1,0 +1,613 @@
+// Fleet rules. Every guard that keeps five profiles from colliding lives here,
+// behind one API, so no skill and no UI can route around it.
+//
+//   fleetAction(action, body)  - what Claude Code may do (bearer token). It can
+//                                queue drafts but can NEVER approve, send or post.
+//   uiAction(action, body)     - what the signed-in human may do. Approvals live here only.
+import { query } from "./db.mjs";
+
+export class FleetError extends Error {
+  constructor(message, code = 400) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const DAY = 86400000;
+const PASS = 70;  // li-human PASS, required for long text (posts, profile rewrites)
+// detect.py fixes burstiness, specificity and voice at 50 for texts it calls "too short to judge",
+// so a clean short message tops out at 62. Short messages (invite, DM, comment) need 60: a clean
+// fingerprint and no slop, since either one drags a short text well under it.
+const SHORT = 60;
+const BAD_CHARS = /[\u2014\u200B-\u200F\u2060\uFEFF\u00AD\u202F\u00A0]/;
+const arrLit = (a) => "{" + a.map((t) => '"' + String(t).replace(/(["\\])/g, "\\$1") + '"').join(",") + "}";
+
+// ---------- normalisation ----------
+
+export function normUrl(raw) {
+  let u = String(raw || "").trim().toLowerCase();
+  if (!u) return null;
+  u = u.replace(/^https?:\/\//, "").replace(/^(www\.|[a-z]{2}\.)?linkedin\.com/, "linkedin.com");
+  u = u.split(/[?#]/)[0].replace(/\/+$/, "");
+  const m = u.match(/^linkedin\.com\/in\/([^/]+)/);
+  if (!m) return null;
+  let slug = m[1];
+  try { slug = decodeURIComponent(slug); } catch {}
+  return `linkedin.com/in/${slug}`;
+}
+
+export function normCompany(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\b(inc|llc|ltd|limited|pvt|private|corp|corporation|co|gmbh|llp|plc)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const words = (t) => String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
+export function shingles(text, n = 4) {
+  const w = words(text), out = new Set();
+  for (let i = 0; i + n <= w.length; i++) out.add(w.slice(i, i + n).join(" "));
+  return out;
+}
+export function jaccard(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter++;
+  return inter / (a.size + b.size - inter);
+}
+
+// ---------- shared helpers ----------
+
+async function log(profile_id, kind, detail = {}) {
+  await query("INSERT INTO events (profile_id, kind, detail) VALUES ($1,$2,$3::jsonb)", [profile_id, kind, JSON.stringify(detail)]);
+}
+
+export async function getProfile(slug) {
+  const r = await query("SELECT * FROM profiles WHERE slug=$1", [String(slug || "")]);
+  if (!r.length) throw new FleetError(`unknown profile '${slug}'. Run li-fleet-onboard first.`, 404);
+  return r[0];
+}
+
+function requireLive(p) {
+  if (p.score == null || p.score < p.outreach_unlock)
+    throw new FleetError(
+      `outreach locked for '${p.slug}': profile score ${p.score ?? "not audited"} is below ${p.outreach_unlock}. Optimise the profile first.`,
+      403
+    );
+}
+
+function checkText(body, score, what, floor = SHORT) {
+  if (!body || !String(body).trim()) throw new FleetError(`${what}: empty body`, 422);
+  if (String(body).includes("{{")) throw new FleetError(`${what}: unfilled {{placeholder}}. Fill it with a real value or cut the line.`, 422);
+  if (BAD_CHARS.test(body)) throw new FleetError(`${what}: contains em dash or invisible characters. Run li-human first.`, 422);
+  if (typeof score !== "number" || Number.isNaN(score)) throw new FleetError(`${what}: humanizer_score required (run li-human)`, 422);
+  if (score < floor) throw new FleetError(`${what}: humanizer score ${score} is below the ${floor} required. Rewrite and re-score.`, 422);
+}
+
+// ---------- profiles ----------
+
+async function profileUpsert(b) {
+  if (!b.slug || !b.name) throw new FleetError("slug and name required");
+  const themes = Array.isArray(b.themes) ? b.themes.map(String) : null;
+  const n = (v) => (v === undefined ? null : v);
+  const cap = b.daily_invite_cap == null ? null : Math.min(20, Math.max(1, b.daily_invite_cap | 0)); // core li-dm hard limit
+  const rows = await query(
+    `INSERT INTO profiles (slug,name,sells,audience,themes,timezone,voice,outreach_unlock,daily_invite_cap,weekly_post_target)
+     VALUES ($1,$2,COALESCE($3,''),COALESCE($4,''),COALESCE($5::text[],'{}'),COALESCE($6,'UTC'),COALESCE($7,''),COALESCE($8,70),COALESCE($9,20),COALESCE($10,4))
+     ON CONFLICT (slug) DO UPDATE SET
+       name=EXCLUDED.name,
+       sells=COALESCE($3,profiles.sells), audience=COALESCE($4,profiles.audience),
+       themes=COALESCE($5::text[],profiles.themes), timezone=COALESCE($6,profiles.timezone),
+       voice=COALESCE($7,profiles.voice), outreach_unlock=COALESCE($8,profiles.outreach_unlock),
+       daily_invite_cap=COALESCE($9,profiles.daily_invite_cap), weekly_post_target=COALESCE($10,profiles.weekly_post_target)
+     RETURNING *`,
+    [b.slug, b.name, n(b.sells), n(b.audience), themes ? arrLit(themes) : null, n(b.timezone), n(b.voice), n(b.outreach_unlock), cap, n(b.weekly_post_target)]
+  );
+  const p = rows[0];
+  const warnings = [];
+  if (themes) {
+    const others = await query("SELECT slug, themes FROM profiles WHERE slug<>$1", [p.slug]);
+    const mine = new Set(themes.map((t) => t.toLowerCase().trim()));
+    for (const o of others)
+      for (const t of o.themes || []) if (mine.has(String(t).toLowerCase().trim())) warnings.push(`theme '${t}' is also owned by '${o.slug}'`);
+  }
+  await log(p.id, "profile_upsert", { slug: p.slug });
+  return { profile: { slug: p.slug, name: p.name, themes: p.themes, score: p.score, outreach_unlock: p.outreach_unlock }, warnings };
+}
+
+async function auditRecord(b) {
+  const p = await getProfile(b.slug);
+  const score = Number(b.score);
+  if (!Number.isFinite(score) || score < 0 || score > 100) throw new FleetError("score must be 0-100");
+  await query("INSERT INTO profile_audits (profile_id, score, breakdown) VALUES ($1,$2,$3::jsonb)", [p.id, score, JSON.stringify(b.breakdown || {})]);
+  await query("UPDATE profiles SET score=$2 WHERE id=$1", [p.id, score]);
+  let queued = 0;
+  for (const v of b.versions || []) {
+    if (!v.section || !v.after) continue;
+    // A real li-human score is required (no default). Long text (About, experience) needs PASS;
+    // short text (headline, banner line) cannot score above 62 so it needs the short-message floor.
+    checkText(v.after, v.humanizer_score, `profile rewrite '${v.section}'`, String(v.after).length > 400 ? PASS : SHORT);
+    await query("INSERT INTO profile_versions (profile_id, section, before_text, after_text) VALUES ($1,$2,$3,$4)", [p.id, v.section, v.before || "", v.after]);
+    queued++;
+  }
+  await log(p.id, "audit", { score, queued });
+  return { score, unlocked: score >= p.outreach_unlock, unlock_at: p.outreach_unlock, rewrites_queued: queued };
+}
+
+// ---------- outreach database ----------
+
+async function importProspects(b) {
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  const seen = new Set(), clean = [], invalid = [];
+  let dupInFile = 0;
+  for (const r of rows) {
+    const url_norm = normUrl(r.url);
+    if (!url_norm) { invalid.push(r.url || "(blank)"); continue; }
+    if (seen.has(url_norm)) { dupInFile++; continue; }
+    seen.add(url_norm);
+    clean.push({ ...r, url_norm });
+  }
+  let inserted = 0;
+  for (let i = 0; i < clean.length; i += 200) {
+    const chunk = clean.slice(i, i + 200), params = [], ph = [];
+    chunk.forEach((r, k) => {
+      const o = k * 9;
+      ph.push(`($${o + 1},$${o + 2},$${o + 3},$${o + 4},$${o + 5},$${o + 6},$${o + 7},$${o + 8}::jsonb,$${o + 9})`);
+      const { url, name, company, role, hook, url_norm, ...extra } = r;
+      params.push(url_norm, String(url), name || "", company || "", normCompany(company), role || "", hook || "", JSON.stringify(extra), b.source || "");
+    });
+    const res = await query(
+      `INSERT INTO prospects (url_norm,url,name,company,company_norm,role,hook,extra,source) VALUES ${ph.join(",")}
+       ON CONFLICT (url_norm) DO NOTHING RETURNING id`,
+      params
+    );
+    inserted += res.length;
+  }
+  await log(null, "import", { inserted, source: b.source });
+  return { received: rows.length, inserted, already_in_database: clean.length - inserted, duplicates_in_file: dupInFile, invalid_urls: invalid.length, invalid_sample: invalid.slice(0, 5) };
+}
+
+async function invitesToday(profile_id) {
+  const r = await query(
+    "SELECT count(*)::int AS n FROM drafts WHERE profile_id=$1 AND kind='invite' AND approval<>'rejected' AND created_at >= date_trunc('day', now())",
+    [profile_id]
+  );
+  return r[0].n;
+}
+
+async function claim(b) {
+  const p = await getProfile(b.slug);
+  requireLive(p);
+  await query("UPDATE prospects SET owner_profile_id=NULL, status='new', claim_expires_at=NULL WHERE status='claimed' AND claim_expires_at < now()");
+  const live = await query("SELECT count(*)::int AS n FROM prospects WHERE owner_profile_id=$1 AND status='claimed'", [p.id]);
+  const remaining = p.daily_invite_cap - (await invitesToday(p.id)) - live[0].n;
+  if (remaining <= 0) throw new FleetError(`daily invite cap reached for '${p.slug}' (${p.daily_invite_cap})`, 429);
+  const n = Math.max(1, Math.min(25, remaining, Number(b.n) || 10));
+  const got = await query(
+    `UPDATE prospects SET owner_profile_id=$1, status='claimed', claim_expires_at=now()+interval '30 minutes'
+     WHERE id IN (
+       SELECT x.id FROM prospects x
+       WHERE x.status='new' AND x.owner_profile_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM company_owners c WHERE c.company_norm<>'' AND c.company_norm=x.company_norm AND c.profile_id<>$1)
+       ORDER BY x.id LIMIT $2 FOR UPDATE SKIP LOCKED)
+     RETURNING id, url, name, company, company_norm, role, hook, extra`,
+    [p.id, n]
+  );
+  // Company arbitration: the primary key decides who owns a company if two profiles raced.
+  const keep = [], lost = [];
+  for (const r of got) {
+    if (!r.company_norm) { keep.push(r); continue; }
+    await query("INSERT INTO company_owners (company_norm, profile_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [r.company_norm, p.id]);
+    const w = await query("SELECT profile_id FROM company_owners WHERE company_norm=$1", [r.company_norm]);
+    (w[0].profile_id === p.id ? keep : lost).push(r);
+  }
+  if (lost.length)
+    await query("UPDATE prospects SET owner_profile_id=NULL, status='new', claim_expires_at=NULL WHERE id = ANY($1::int[])", [lost.map((r) => r.id)]);
+  await log(p.id, "claim", { n: keep.length });
+  return { claimed: keep.map(({ company_norm, ...r }) => r), lease_minutes: 30, invites_left_today: remaining - keep.length };
+}
+
+async function queueDraft(b) {
+  const p = await getProfile(b.slug);
+  requireLive(p);
+  if (!["invite", "dm1", "fu1", "fu2"].includes(b.kind)) throw new FleetError("kind must be invite|dm1|fu1|fu2");
+  checkText(b.body, b.humanizer_score, b.kind);
+  if (b.kind === "invite" && b.body.length > 200) throw new FleetError(`invite note is ${b.body.length} chars, limit is 200`, 422);
+  const pr = await query("SELECT * FROM prospects WHERE id=$1", [Number(b.prospect_id) || 0]);
+  if (!pr.length) throw new FleetError("prospect is not in your database. Outreach goes to the database only.", 404);
+  const pro = pr[0];
+  if (pro.owner_profile_id !== p.id) throw new FleetError(`prospect belongs to another profile (or is unclaimed). '${p.slug}' may not contact them.`, 409);
+  if (["replied", "stopped", "closed"].includes(pro.status)) throw new FleetError(`prospect is ${pro.status}: no further messages`, 409);
+
+  let due = new Date();
+  if (b.kind === "invite") {
+    if ((await invitesToday(p.id)) >= p.daily_invite_cap) throw new FleetError(`daily invite cap reached (${p.daily_invite_cap})`, 429);
+  } else {
+    const prior = await query("SELECT kind, sent_at FROM drafts WHERE prospect_id=$1 AND sent_at IS NOT NULL", [pro.id]);
+    const sent = Object.fromEntries(prior.map((r) => [r.kind, new Date(r.sent_at)]));
+    if (b.kind === "dm1" && pro.status !== "connected") throw new FleetError("dm1 needs the invite accepted (mark the prospect connected in the dashboard)", 409);
+    if (b.kind === "fu1" || b.kind === "fu2") {
+      if (!sent.dm1) throw new FleetError("follow-ups need dm1 sent first", 409);
+      if (b.kind === "fu2" && !sent.fu1) throw new FleetError("fu2 needs fu1 sent first", 409);
+      due = new Date(sent.dm1.getTime() + (b.kind === "fu1" ? 4 : 10) * DAY);
+      if (due.getTime() > Date.now()) throw new FleetError(`${b.kind} is not due until ${due.toISOString()}`, 409);
+    }
+  }
+  const ins = await query(
+    `INSERT INTO drafts (profile_id,prospect_id,kind,body,humanizer_score,due_at,idem_key)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
+    [p.id, pro.id, b.kind, b.body, b.humanizer_score, due.toISOString(), b.idem_key || null]
+  );
+  if (!ins.length) {
+    const ex = await query("SELECT id, approval FROM drafts WHERE prospect_id=$1 AND kind=$2", [pro.id, b.kind]);
+    return { queued: false, duplicate: true, draft_id: ex[0]?.id, approval: ex[0]?.approval };
+  }
+  if (b.kind === "invite") await query("UPDATE prospects SET status='drafted', claim_expires_at=NULL WHERE id=$1", [pro.id]);
+  await log(p.id, "draft", { kind: b.kind, prospect_id: pro.id });
+  if (await autoApproveOn()) {
+    await setApproval({ entity: "draft", id: ins[0].id }, "approved");
+    return { queued: true, draft_id: ins[0].id, approval: "approved", auto_approved: true };
+  }
+  return { queued: true, draft_id: ins[0].id, approval: "pending" };
+}
+
+async function dueFollowups(b) {
+  const p = await getProfile(b.slug);
+  const rows = await query(
+    `SELECT pr.id AS prospect_id, pr.name, pr.company, pr.role, pr.url, 'dm1' AS next_kind, i.sent_at AS due_at, i.body AS last_message
+       FROM prospects pr JOIN drafts i ON i.prospect_id=pr.id AND i.kind='invite' AND i.sent_at IS NOT NULL
+      WHERE pr.owner_profile_id=$1 AND pr.status='connected'
+        AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.prospect_id=pr.id AND d.kind='dm1')
+     UNION ALL
+     SELECT pr.id, pr.name, pr.company, pr.role, pr.url, 'fu1', m.sent_at + interval '4 days', m.body
+       FROM prospects pr JOIN drafts m ON m.prospect_id=pr.id AND m.kind='dm1' AND m.sent_at IS NOT NULL
+      WHERE pr.owner_profile_id=$1 AND pr.status='messaged' AND now() >= m.sent_at + interval '4 days'
+        AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.prospect_id=pr.id AND d.kind='fu1')
+     UNION ALL
+     SELECT pr.id, pr.name, pr.company, pr.role, pr.url, 'fu2', m.sent_at + interval '10 days', f.body
+       FROM prospects pr JOIN drafts m ON m.prospect_id=pr.id AND m.kind='dm1' AND m.sent_at IS NOT NULL
+       JOIN drafts f ON f.prospect_id=pr.id AND f.kind='fu1' AND f.sent_at IS NOT NULL
+      WHERE pr.owner_profile_id=$1 AND pr.status='messaged' AND now() >= m.sent_at + interval '10 days'
+        AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.prospect_id=pr.id AND d.kind='fu2')
+     ORDER BY due_at`,
+    [p.id]
+  );
+  return { due: rows };
+}
+
+async function stopProspect(prospect_id, status, why) {
+  await query("UPDATE prospects SET status=$2 WHERE id=$1", [prospect_id, status]);
+  await query("UPDATE drafts SET approval='rejected', reject_reason=$2 WHERE prospect_id=$1 AND sent_at IS NULL AND approval<>'rejected'", [prospect_id, why]);
+}
+
+async function recordReply(b) {
+  let id = Number(b.prospect_id) || 0;
+  if (!id && b.url) {
+    const r = await query("SELECT id FROM prospects WHERE url_norm=$1", [normUrl(b.url)]);
+    id = r[0]?.id || 0;
+  }
+  const pr = await query("SELECT id, owner_profile_id FROM prospects WHERE id=$1", [id]);
+  if (!pr.length) throw new FleetError("prospect not found", 404);
+  await stopProspect(id, "replied", "prospect replied: sequence stopped");
+  await log(pr[0].owner_profile_id, "reply", { prospect_id: id, note: b.note || "" });
+  return { stopped: true, prospect_id: id };
+}
+
+// ---------- posting database ----------
+
+// Owner switch, flipped only from the signed-in dashboard (never by Claude's token).
+// While ON, content Claude queues is approved automatically AFTER every server check has passed.
+// Sending outreach is still done by hand; this only skips the approval click.
+export async function autoApproveOn() {
+  const r = await query("SELECT value FROM settings WHERE key='auto_approve'");
+  return r.length > 0 && r[0].value === "on";
+}
+
+async function queuePost(b) {
+  const p = await getProfile(b.slug);
+  checkText(b.body, b.humanizer_score, "post", PASS);
+  if (b.body.length > 3000) throw new FleetError(`post is ${b.body.length} chars, LinkedIn limit is 3000`, 422);
+  const type = String(b.post_type || "");
+  if (!["proof", "opinion", "teach", "story", "offer", "carousel"].includes(type)) throw new FleetError("post_type must be proof|opinion|teach|story|offer|carousel");
+  const theme_norm = String(b.theme || "").toLowerCase().trim();
+  if (!theme_norm) throw new FleetError("theme required");
+  if (!(p.themes || []).some((t) => String(t).toLowerCase().trim() === theme_norm))
+    throw new FleetError(`theme '${b.theme}' is not owned by '${p.slug}' (owns: ${(p.themes || []).join(", ") || "none"})`, 422);
+  const first_line = String(b.body).split("\n")[0].trim();
+  const sh = shingles(b.body), fw = new Set(words(first_line));
+
+  const others = await query(
+    `SELECT po.profile_id, pf.slug, po.body, po.first_line, po.theme_norm, po.slot_at, po.created_at
+       FROM posts po JOIN profiles pf ON pf.id=po.profile_id
+      WHERE po.status<>'rejected' AND po.created_at > now() - interval '30 days'`
+  );
+  const slot = b.slot_at ? new Date(b.slot_at) : null;
+  for (const o of others) {
+    const mine = o.profile_id === p.id;
+    const age = Date.now() - new Date(o.created_at).getTime();
+    if (mine) {
+      if (age < 14 * DAY && jaccard(sh, shingles(o.body)) >= 0.5) throw new FleetError("this is a near-repeat of your own post from the last 14 days", 409);
+      continue;
+    }
+    if (age < 14 * DAY && o.theme_norm === theme_norm) throw new FleetError(`theme '${b.theme}' was used by '${o.slug}' in the last 14 days`, 409);
+    if (jaccard(sh, shingles(o.body)) >= 0.3) throw new FleetError(`too similar to a post by '${o.slug}' in the last 30 days`, 409);
+    if (age < 14 * DAY && jaccard(fw, new Set(words(o.first_line))) >= 0.6) throw new FleetError(`opening line too close to '${o.slug}' post`, 409);
+    if (slot && o.slot_at && Math.abs(new Date(o.slot_at).getTime() - slot.getTime()) < 30 * 60000)
+      throw new FleetError(`slot clashes with '${o.slug}' (within 30 minutes). Pick another.`, 409);
+  }
+  const r = await query(
+    `INSERT INTO posts (profile_id,theme,theme_norm,post_type,hook_id,body,first_line,first_comment,humanizer_score,slot_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [p.id, b.theme, theme_norm, type, b.hook_id ?? null, b.body, first_line, b.first_comment || "", b.humanizer_score, slot ? slot.toISOString() : null]
+  );
+  await log(p.id, "post", { id: r[0].id, theme: b.theme });
+  if (await autoApproveOn()) {
+    await setApproval({ entity: "post", id: r[0].id }, "approved");
+    await log(p.id, "auto_approved", { entity: "post", id: r[0].id });
+    return { queued: true, post_id: r[0].id, status: "approved", auto_approved: true };
+  }
+  return { queued: true, post_id: r[0].id, status: "pending" };
+}
+
+async function queueEngagement(b) {
+  const p = await getProfile(b.slug);
+  if (!["comment", "reply"].includes(b.kind)) throw new FleetError("kind must be comment|reply");
+  checkText(b.body, b.humanizer_score, b.kind);
+  if (b.kind === "comment" && b.target_author) {
+    const t = await query("SELECT slug FROM profiles WHERE lower(name)=lower($1)", [String(b.target_author).trim()]);
+    if (t.length) throw new FleetError(`'${b.target_author}' is another fleet profile. Fleet profiles do not comment on each other (it reads as an engagement pod).`, 409);
+  }
+  const r = await query(
+    "INSERT INTO engagements (profile_id,kind,target_author,target_ref,body,humanizer_score) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+    [p.id, b.kind, b.target_author || "", b.target_ref || "", b.body, b.humanizer_score]
+  );
+  if (await autoApproveOn()) {
+    await setApproval({ entity: "engagement", id: r[0].id }, "approved");
+    return { queued: true, engagement_id: r[0].id, auto_approved: true };
+  }
+  return { queued: true, engagement_id: r[0].id };
+}
+
+async function recordMetrics(b) {
+  const r = await query("SELECT id, status, profile_id FROM posts WHERE id=$1", [Number(b.post_id) || 0]);
+  if (!r.length) throw new FleetError("post not found", 404);
+  if (!["posted", "measured"].includes(r[0].status)) throw new FleetError("metrics only apply to posted posts", 409);
+  await query("UPDATE posts SET metrics = metrics || $2::jsonb, status='measured' WHERE id=$1", [r[0].id, JSON.stringify(b.metrics || {})]);
+  return { recorded: true };
+}
+
+// Automatic publishing keeps the human gate: only posts the human APPROVED in the dashboard are ever
+// listed here, and only an approved post can be recorded as posted. Approval itself is not reachable from this door.
+async function approvedPosts(b) {
+  const p = await getProfile(b.slug);
+  const rows = await query(
+    `SELECT id, theme, post_type, body, first_comment, slot_at FROM posts
+      WHERE profile_id=$1 AND status='approved' ORDER BY slot_at NULLS LAST, id`,
+    [p.id]
+  );
+  return { posts: rows };
+}
+
+async function recordPosted(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("SELECT id, status, profile_id FROM posts WHERE id=$1", [Number(b.post_id) || 0]);
+  if (!r.length) throw new FleetError("post not found", 404);
+  if (r[0].profile_id !== p.id) throw new FleetError("that post belongs to another profile", 409);
+  if (r[0].status !== "approved") throw new FleetError("only posts approved in the dashboard can be recorded as posted", 409);
+  const url = String(b.post_url || "").trim();
+  if (url && !/^https:\/\/(www\.)?linkedin\.com\//i.test(url)) throw new FleetError("post_url must be a linkedin.com link", 422);
+  await query("UPDATE posts SET status='posted', posted_at=now(), post_url=$2 WHERE id=$1", [r[0].id, url || null]);
+  await log(p.id, "posted", { post_id: r[0].id, auto: true });
+  return { recorded: true, post_id: r[0].id };
+}
+
+// ---------- reads ----------
+
+export async function overview() {
+  return query(`
+    SELECT p.slug, p.name, p.score, p.outreach_unlock, p.daily_invite_cap, p.weekly_post_target,
+      (SELECT count(*)::int FROM prospects x WHERE x.owner_profile_id=p.id) AS prospects,
+      (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.approval='pending') AS drafts_pending,
+      (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.approval='approved' AND d.sent_at IS NULL) AS drafts_to_send,
+      (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.sent_at IS NOT NULL) AS drafts_sent,
+      (SELECT count(*)::int FROM drafts d WHERE d.profile_id=p.id AND d.kind='invite' AND d.approval<>'rejected' AND d.created_at >= date_trunc('day', now())) AS invites_today,
+      (SELECT count(*)::int FROM prospects x WHERE x.owner_profile_id=p.id AND x.status='replied') AS replies,
+      (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status='pending') AS posts_pending,
+      (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status='approved') AS posts_to_publish,
+      (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status IN ('posted','measured')) AS posts_published,
+      (SELECT count(*)::int FROM profile_versions v WHERE v.profile_id=p.id AND v.approval='pending') AS rewrites_pending
+    FROM profiles p ORDER BY p.slug`);
+}
+
+export async function overlapCheck() {
+  // Must always be zero. Shown on the dashboard so a violation is visible, not silent.
+  const a = await query("SELECT count(*)::int AS n FROM (SELECT prospect_id FROM drafts GROUP BY prospect_id HAVING count(DISTINCT profile_id) > 1) t");
+  const b = await query("SELECT count(*)::int AS n FROM drafts d JOIN prospects p ON p.id=d.prospect_id WHERE p.owner_profile_id IS DISTINCT FROM d.profile_id");
+  const c = await query("SELECT count(*)::int AS n FROM (SELECT company_norm FROM prospects WHERE company_norm<>'' AND owner_profile_id IS NOT NULL AND status<>'claimed' GROUP BY company_norm HAVING count(DISTINCT owner_profile_id) > 1) t");
+  return { prospects_with_multiple_profiles: a[0].n, drafts_by_non_owner: b[0].n, companies_split_across_profiles: c[0].n };
+}
+
+export async function pendingQueue() {
+  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, d.humanizer_score AS score, pr.name AS who, pr.company, pr.url, d.created_at, NULL::timestamptz AS slot_at
+      FROM drafts d JOIN profiles pf ON pf.id=d.profile_id JOIN prospects pr ON pr.id=d.prospect_id WHERE d.approval='pending'`);
+  const posts = await query(`SELECT 'post' AS entity, q.id, pf.slug, q.post_type || ' / ' || q.theme AS label, q.body, q.humanizer_score AS score, '' AS who, '' AS company, '' AS url, q.created_at, q.slot_at
+      FROM posts q JOIN profiles pf ON pf.id=q.profile_id WHERE q.status='pending'`);
+  const eng = await query(`SELECT 'engagement' AS entity, e.id, pf.slug, e.kind AS label, e.body, e.humanizer_score AS score, e.target_author AS who, '' AS company, e.target_ref AS url, e.created_at, NULL::timestamptz AS slot_at
+      FROM engagements e JOIN profiles pf ON pf.id=e.profile_id WHERE e.approval='pending'`);
+  const vers = await query(`SELECT 'profile_version' AS entity, v.id, pf.slug, 'profile: ' || v.section AS label, v.after_text AS body, NULL::numeric AS score, '' AS who, '' AS company, '' AS url, v.created_at, NULL::timestamptz AS slot_at
+      FROM profile_versions v JOIN profiles pf ON pf.id=v.profile_id WHERE v.approval='pending'`);
+  return [...vers, ...posts, ...drafts, ...eng].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+}
+
+export async function toDoQueue() {
+  // Approved by the human, waiting for the human to send/post/apply by hand.
+  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, pr.name AS who, pr.url, NULL::text AS first_comment
+      FROM drafts d JOIN profiles pf ON pf.id=d.profile_id JOIN prospects pr ON pr.id=d.prospect_id WHERE d.approval='approved' AND d.sent_at IS NULL ORDER BY d.approved_at`);
+  const posts = await query(`SELECT 'post' AS entity, q.id, pf.slug, q.post_type || ' / ' || q.theme AS label, q.body, '' AS who, '' AS url, q.first_comment
+      FROM posts q JOIN profiles pf ON pf.id=q.profile_id WHERE q.status='approved' ORDER BY q.slot_at NULLS LAST`);
+  const eng = await query(`SELECT 'engagement' AS entity, e.id, pf.slug, e.kind AS label, e.body, e.target_author AS who, e.target_ref AS url, NULL::text AS first_comment
+      FROM engagements e JOIN profiles pf ON pf.id=e.profile_id WHERE e.approval='approved' AND e.sent_at IS NULL`);
+  const vers = await query(`SELECT 'profile_version' AS entity, v.id, pf.slug, 'profile: ' || v.section AS label, v.after_text AS body, '' AS who, '' AS url, NULL::text AS first_comment
+      FROM profile_versions v JOIN profiles pf ON pf.id=v.profile_id WHERE v.approval='approved' AND v.applied_at IS NULL`);
+  return [...vers, ...posts, ...drafts, ...eng];
+}
+
+export async function profileDetail(slug) {
+  const p = await getProfile(slug);
+  const audits = await query("SELECT score, breakdown, created_at FROM profile_audits WHERE profile_id=$1 ORDER BY created_at", [p.id]);
+  const posts = await query("SELECT id, theme, post_type, status, first_line, slot_at, posted_at, post_url, humanizer_score, metrics FROM posts WHERE profile_id=$1 ORDER BY created_at DESC LIMIT 50", [p.id]);
+  const funnel = await query("SELECT status, count(*)::int AS n FROM prospects WHERE owner_profile_id=$1 GROUP BY status", [p.id]);
+  const recent = await query("SELECT kind, detail, at FROM events WHERE profile_id=$1 ORDER BY at DESC LIMIT 15", [p.id]);
+  const prospects = await query(
+    "SELECT id, name, company, url, status FROM prospects WHERE owner_profile_id=$1 AND status IN ('invited','connected','messaged') ORDER BY id LIMIT 100",
+    [p.id]
+  );
+  return { profile: p, audits, posts, funnel, recent, prospects };
+}
+
+async function status(b) {
+  const o = await overview();
+  const rows = b.slug ? o.filter((r) => r.slug === b.slug) : o;
+  if (b.slug && !rows.length) throw new FleetError(`unknown profile '${b.slug}'`, 404);
+  const mine = b.slug ? await query(
+    `SELECT pr.id AS prospect_id, pr.name, pr.status, pr.claim_expires_at FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
+      WHERE p.slug=$1 AND pr.status IN ('claimed','drafted') ORDER BY pr.id LIMIT 50`, [b.slug]) : [];
+  return { profiles: rows, open_prospects: mine, overlap: await overlapCheck() };
+}
+
+async function findProspect(b) {
+  // Look up one profile's own prospects by name, company or URL (for matching a pasted reply to a person).
+  const p = await getProfile(b.slug);
+  const q = String(b.q || "").toLowerCase().replace(/[%_\\]/g, "").trim();
+  if (q.length < 2) throw new FleetError("give at least 2 characters to search");
+  const rows = await query(
+    `SELECT id, name, company, role, status, url FROM prospects
+      WHERE owner_profile_id=$1 AND (lower(name) LIKE $2 OR lower(company) LIKE $2 OR url_norm LIKE $2)
+      ORDER BY id LIMIT 10`,
+    [p.id, `%${q}%`]
+  );
+  return { matches: rows };
+}
+
+async function getProfileAction(b) {
+  const p = await getProfile(b.slug);
+  const recent = await query("SELECT theme, first_line, post_type, status FROM posts WHERE profile_id=$1 ORDER BY created_at DESC LIMIT 20", [p.id]);
+  return { profile: p, recent_posts: recent };
+}
+
+// ---------- the two doors ----------
+
+const FLEET = {
+  profile_upsert: profileUpsert,
+  profile_get: getProfileAction,
+  audit_record: auditRecord,
+  import_prospects: importProspects,
+  claim,
+  queue_draft: queueDraft,
+  due_followups: dueFollowups,
+  record_reply: recordReply,
+  queue_post: queuePost,
+  queue_engagement: queueEngagement,
+  record_metrics: recordMetrics,
+  approved_posts: approvedPosts,
+  record_posted: recordPosted,
+  find_prospect: findProspect,
+  status,
+};
+
+export async function fleetAction(action, body = {}) {
+  const f = FLEET[action];
+  if (!f) throw new FleetError(`unknown action '${action}'`, 404);
+  return f(body);
+}
+
+const APPROVABLE = {
+  draft: { table: "drafts", col: "approval" },
+  engagement: { table: "engagements", col: "approval" },
+  profile_version: { table: "profile_versions", col: "approval" },
+  post: { table: "posts", col: "status" },
+};
+
+async function setApproval(b, to) {
+  const m = APPROVABLE[b.entity];
+  if (!m) throw new FleetError("bad entity");
+  const id = Number(b.id) || 0;
+  const pend = m.col === "status" ? "pending" : "pending";
+  const row = await query(`SELECT * FROM ${m.table} WHERE id=$1`, [id]);
+  if (!row.length) throw new FleetError("not found", 404);
+  const r = row[0];
+  if (r[m.col] !== pend) throw new FleetError(`already ${r[m.col]}`, 409);
+  const text = r.body ?? r.after_text;
+  if (to === "approved" && String(text).includes("{{")) throw new FleetError("unfilled {{placeholder}}: fix before approving", 422);
+  if (b.entity === "draft" && to === "approved") {
+    const pr = await query("SELECT status FROM prospects WHERE id=$1", [r.prospect_id]);
+    if (["replied", "stopped", "closed"].includes(pr[0].status)) throw new FleetError(`prospect is ${pr[0].status}`, 409);
+  }
+  const target = to === "approved" ? "approved" : "rejected";
+  const sets = [`${m.col}=$2`];
+  if (to === "approved" && "approved_at" in r) sets.push("approved_at=now()");
+  if (to === "rejected" && "reject_reason" in r) sets.push("reject_reason=$3");
+  await query(`UPDATE ${m.table} SET ${sets.join(", ")} WHERE id=$1`, to === "rejected" && "reject_reason" in r ? [id, target, b.reason || ""] : [id, target]);
+  return { ok: true, [m.col]: target };
+}
+
+async function markSent(b) {
+  const t = b.entity === "engagement" ? "engagements" : b.entity === "draft" ? "drafts" : null;
+  if (!t) throw new FleetError("bad entity");
+  const r = await query(`SELECT * FROM ${t} WHERE id=$1`, [Number(b.id) || 0]);
+  if (!r.length) throw new FleetError("not found", 404);
+  if (r[0].approval !== "approved") throw new FleetError("only approved items can be marked sent", 409);
+  await query(`UPDATE ${t} SET sent_at=COALESCE(sent_at, now()) WHERE id=$1`, [r[0].id]);
+  if (t === "drafts") {
+    if (r[0].kind === "invite") await query("UPDATE prospects SET status='invited' WHERE id=$1 AND status IN ('drafted','claimed')", [r[0].prospect_id]);
+    if (r[0].kind === "dm1") await query("UPDATE prospects SET status='messaged' WHERE id=$1 AND status='connected'", [r[0].prospect_id]);
+  }
+  return { ok: true };
+}
+
+const UI = {
+  async set_auto_approve(b) {
+    const v = b.on ? "on" : "off";
+    await query("INSERT INTO settings (key,value,set_at) VALUES ('auto_approve',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [v]);
+    return { ok: true, auto_approve: v };
+  },
+  approve: (b) => setApproval(b, "approved"),
+  reject: (b) => setApproval(b, "rejected"),
+  mark_sent: markSent,
+  async mark_connected(b) {
+    const r = await query("UPDATE prospects SET status='connected' WHERE id=$1 AND status='invited' RETURNING id", [Number(b.prospect_id) || 0]);
+    if (!r.length) throw new FleetError("prospect must be 'invited' first", 409);
+    return { ok: true };
+  },
+  async mark_posted(b) {
+    const url = String(b.post_url || "").trim();
+    if (url && !/^https:\/\/(www\.)?linkedin\.com\//i.test(url)) throw new FleetError("post_url must be a linkedin.com link");
+    const r = await query("UPDATE posts SET status='posted', posted_at=now(), post_url=$2 WHERE id=$1 AND status='approved' RETURNING id", [Number(b.id) || 0, url || null]);
+    if (!r.length) throw new FleetError("only approved posts can be marked posted", 409);
+    return { ok: true };
+  },
+  async mark_applied(b) {
+    const r = await query("UPDATE profile_versions SET applied_at=now() WHERE id=$1 AND approval='approved' RETURNING id", [Number(b.id) || 0]);
+    if (!r.length) throw new FleetError("only approved rewrites can be marked applied", 409);
+    return { ok: true };
+  },
+  async mark_replied(b) { return recordReply({ prospect_id: b.prospect_id, note: "marked in dashboard" }); },
+  async mark_stopped(b) {
+    await stopProspect(Number(b.prospect_id) || 0, "stopped", "stopped by user");
+    return { ok: true };
+  },
+};
+
+export async function uiAction(action, body = {}) {
+  const f = UI[action];
+  if (!f) throw new FleetError(`unknown action '${action}'`, 404);
+  return f(body);
+}
+
+export async function recentPosts() {
+  return query(`SELECT q.id, p.name, p.slug, q.theme, q.status, q.slot_at, q.posted_at, q.post_url, left(q.body, 90) AS preview
+                  FROM posts q JOIN profiles p ON p.id=q.profile_id
+                 ORDER BY COALESCE(q.posted_at, q.slot_at, q.created_at) DESC LIMIT 8`);
+}

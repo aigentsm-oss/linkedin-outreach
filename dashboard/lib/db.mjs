@@ -1,0 +1,73 @@
+// One query function for the whole app.
+//   DATABASE_URL=postgres://...   -> Supabase or any Postgres via pg (Neon hosts use Neon's HTTP driver)
+//   DATABASE_URL unset or "pglite:" -> in-process Postgres (local dev and tests)
+import { SCHEMA } from "./schema.mjs";
+
+// Next.js can bundle each route separately; keep one connection per process.
+const G = (globalThis.__fleetDb ||= { q: null, migrated: false });
+
+function statements(sql) {
+  return sql
+    .split(/;\s*\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.split("\n").some((l) => l.trim() && !l.trim().startsWith("--")));
+}
+
+async function connect() {
+  if (G.q) return G.q;
+  const url = process.env.DATABASE_URL;
+  if (url && !url.startsWith("pglite:")) {
+    if (/\.neon\.tech/.test(url)) {
+      const { neon } = await import("@neondatabase/serverless");
+      const sql = neon(url);
+      G.q = async (text, params = []) => await sql.query(text, params);
+    } else {
+      // Supabase and any other Postgres: standard driver. On Vercel use Supabase's
+      // transaction pooler string (port 6543); max:1 keeps each serverless instance to one connection.
+      const pg = (await import("pg")).default;
+      const u = new URL(url);
+      u.searchParams.delete("sslmode"); // pg would read sslmode=require as verify-full; set ssl explicitly below
+      const ca = process.env.DATABASE_CA;
+      const local = ["localhost", "127.0.0.1"].includes(u.hostname);
+      const pool = new pg.Pool({
+        connectionString: u.toString(),
+        max: 1,
+        idleTimeoutMillis: 10000,
+        // DATABASE_CA (PEM) turns on full certificate verification. Without it the link is encrypted
+        // but the server certificate is not verified: set DATABASE_CA for production.
+        ssl: local ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false },
+      });
+      G.q = async (text, params = []) => (await pool.query(text, params)).rows;
+    }
+  } else {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const dir = url ? url.slice("pglite:".length) : "";
+    const db = dir ? new PGlite(dir) : new PGlite();
+    G.q = async (text, params = []) => (await db.query(text, params)).rows;
+  }
+  return G.q;
+}
+
+export async function migrate() {
+  const q = await connect();
+  for (const s of statements(SCHEMA)) await q(s);
+  G.migrated = true;
+}
+
+export async function query(text, params = []) {
+  const q = await connect();
+  // Local engines migrate lazily. On a hosted database, run `npm run migrate` at deploy time:
+  // concurrent cold starts racing CREATE TABLE is not something to leave to chance.
+  const local = !process.env.DATABASE_URL || process.env.DATABASE_URL.startsWith("pglite:");
+  if (local && !G.migrated) await migrate();
+  return q(text, params);
+}
+
+/** Test helper: drop everything and start clean. */
+export async function resetForTests() {
+  const q = await connect();
+  await q("DROP SCHEMA public CASCADE");
+  await q("CREATE SCHEMA public");
+  G.migrated = false;
+  await migrate();
+}

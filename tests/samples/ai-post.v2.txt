@@ -1,0 +1,7 @@
+We rebuilt onboarding last quarter. Nine steps became four, and activation went from 31% to 44% across 1,200 signups.
+
+We began with the analytics, looking for the screens where users dropped off, then removed those steps instead of adding another feature.
+
+Where does your onboarding lose people?
+
+#SaaS #Growth #Onboarding

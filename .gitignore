@@ -1,0 +1,21 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+*.tmp
+
+# fleet: per-profile working files hold voice profiles and drafts
+.fleet-work/
+
+# dashboard
+dashboard/node_modules/
+dashboard/.next/
+dashboard/next-env.d.ts
+dashboard/*.tsbuildinfo
+dashboard/.dashboard.log*
+
+# secrets and local databases: never commit
+.env
+.env.*
+!.env.example
+*.pglite/

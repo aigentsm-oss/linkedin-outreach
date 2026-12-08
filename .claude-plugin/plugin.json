@@ -1,0 +1,12 @@
+{
+  "name": "linkedin-fleet",
+  "description": "Run 5 or more LinkedIn profiles at once from one outreach database with no overlap. Builds on the eleven core linkedin-agent skills (li-human is v2, the rest unchanged) and adds per-profile onboarding, outreach batches, follow-ups, a posting database, inbox handling, and an approval dashboard on Vercel. Claude drafts, you approve in the dashboard, you send by hand.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Built on linkedin-agent-skill by Jake Schincariol",
+    "url": "https://opusjake.ai"
+  },
+  "repository": "https://github.com/Jakeschincariol/linkedin-agent-skill",
+  "license": "MIT",
+  "keywords": ["linkedin", "multi-profile", "outreach", "dashboard", "humanizer", "marketing"]
+}
