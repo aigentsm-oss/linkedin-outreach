@@ -13,10 +13,13 @@ to leave alone. The fleet adds a
 database, a dashboard, a small client, and six `li-fleet-*` skills that decide
 which profile a core skill runs for and where its output goes.
 
-**Claude drafts. You approve in the dashboard. You send and post by hand.**
-Nothing here touches LinkedIn programmatically. That is deliberate: automating
-LinkedIn violates its User Agreement, and with five accounts one bad pattern
-would put all five at risk.
+**Claude drafts and, while the owner's Auto-approve switch is on, its posts, comments and drafts are
+approved automatically after every server check passes. You still send outreach (invites, messages,
+follow-ups) by hand.** Claude does touch LinkedIn in two narrow, owner-authorised ways, both through the
+owner's own signed-in browser: it edits only a profile's headline and About, and it publishes posts that
+were approved. It never sends invites, messages or connection requests, never comments on other people's
+posts and never types passwords. Automating LinkedIn is against its User Agreement, so these limits are
+what keeps the accounts safe.
 
 ## How it fits together
 
@@ -52,6 +55,63 @@ exist only behind your dashboard login.
 | Humanized text | scored by the real `detect.py`: 70 for posts and profile rewrites, 60 for short messages (scored on invisible characters and stock words only) |
 
 The dashboard shows an **overlap check** that must always read 0.
+
+## Live deployment (current)
+
+| Piece | Where |
+| --- | --- |
+| Dashboard and API | Vercel project `linkedin-fleet-dashboard` (https://linkedin-fleet-dashboard.vercel.app) |
+| Database | Supabase Postgres (transaction pooler, port 6543) |
+| Code | private GitHub repo `linkedin-fleet` |
+| Claude client | `fleet/fleet.py`, reads `.env.fleet` (live URL and token, git-ignored) |
+| Scheduled work | Claude Code scheduled tasks on the owner's PC (see below) |
+
+Notes from the first live run:
+- Use `127.0.0.1`, not `localhost`, for the local dashboard on Windows: `localhost` hangs.
+- Vercel blocks a deploy whose git commit author email is not linked to the Vercel account. Either add the
+  email in Vercel, or deploy from a copy of `dashboard/` without `.git` (what was done). Exclude `.env*`,
+  `node_modules`, `.next` and any `*.pglite` folder from that copy.
+- Local development still works with `DATABASE_URL=pglite:<folder>`. `dashboard/scripts/copy-local-to-supabase.mjs`
+  copies a local PGlite database into a hosted one (one-off).
+- Secrets live only in git-ignored files (`.env.fleet`, `dashboard/.env.local`, `dashboard/.env.vercel`,
+  `dashboard/.env.supabase`) and in Vercel's environment variables.
+
+## Approvals and autonomy
+
+- **Auto-approve** is a switch at the top of the dashboard home page. Only the signed-in owner can flip it
+  (Claude's token cannot). While ON, everything Claude queues (posts, comments, outreach drafts) is
+  approved on arrival, after the humanizer score, duplicate, similarity, limit and placeholder checks pass.
+  Turn it OFF and everything waits for a click on the Needs your OK page. Items queued while it was OFF stay
+  pending and need one click.
+- **Not automated, by design:** sending invites, DMs and follow-ups. Approved drafts appear on Ready to go
+  out and the owner sends them by hand and clicks "I sent it".
+- **Posting** is done by scheduled tasks that publish the front approved post from the owner's signed-in
+  browser, verify it is live, and record it. Never an unapproved post, never twice.
+- Outreach stays locked until a profile scores 70 or more. When it does, the extra daily posts stop and only
+  the evening post continues.
+
+## Scheduled tasks (Claude Code, on the owner's PC)
+
+They run only while the Claude app is open and the PC is awake. Recurring tasks can start up to ~15 minutes
+late. Models: Haiku for publishing, Sonnet for drafting and scoring.
+
+| Task | When (IST) | Model |
+| --- | --- | --- |
+| `victor-post-daily-0930` | 09:30 daily, skipped once outreach unlocks | Haiku |
+| `victor-post-daily-1900` | 19:00 daily | Haiku |
+| `victor-draft-daily-2100` | 21:00 daily: write and queue the next free day's 2 posts | Sonnet |
+| `victor-rescore-daily-1015`, `-1945` | 10:15 and 19:45 daily: read-only re-score | Sonnet |
+| `fleet-onboarding-watcher` | hourly: set up profiles added on the dashboard | Sonnet |
+
+## Dashboard pages
+
+- **Home:** Auto-approve switch, things waiting, This week metrics (posts live and scheduled, impressions,
+  reactions, comments, average humanizer score, what Claude did in 7 days), profile score over time with the
+  70 line, the Posts list, and each profile's three steps.
+- **Add profile:** LinkedIn link, BNI details (optional) and offer. No passwords are collected. The hourly
+  watcher picks the profile up; the owner signs in to that LinkedIn account once in the Claude browser.
+- **Activity:** everything Claude did on its own. Tasks can add lines with `fleet.py raw record_event`.
+- **Needs your OK, Ready to go out, Profile:** as before.
 
 ## Setup
 
@@ -140,9 +200,8 @@ all data are untouched.
   reply handling, post collision rules, prospect lookup, and the claim lease.
 - The full stack was also driven over real HTTP locally: CSV import, both auth
   doors, pages, the humanizer floor, metrics and a reply stopping a sequence.
-- **Not yet run against a real Supabase database or a deployed Vercel project.** The
-  Supabase path (the `pg` driver, SSL handling, the pooler) has only been loaded,
-  not exercised against a live database. The
+- **Run live since 2026-12-08** against Supabase and Vercel for one profile. Parallel claim contention
+  is still untested at scale. The
   concurrency test uses a single-connection engine, so it proves the claim
   logic but not true parallel contention; `SKIP LOCKED` and the primary-key
   arbitration are the mechanisms meant to hold under it. Run a few simultaneous
@@ -164,6 +223,17 @@ templates/voice.md      core voice template, one filled copy per profile in the 
 ```
 
 ## Changelog
+
+### 2026-12-08
+
+- Went live: Supabase database, Vercel dashboard, private GitHub repo. `.env.fleet` points at the live site.
+- Auto-approve switch (owner-only) and a `settings` table. Server checks still run first.
+- New pages: Add profile, Activity. Home page metrics and a profile score chart.
+- New fleet actions: `record_event`, `pending_onboarding`, `onboarding_done`. New profile columns:
+  `linkedin_url`, `bni_member`, `bni_url`, `chapter`, `onboarding`.
+- Scheduled tasks for publishing, drafting, re-scoring and onboarding, with a Haiku/Sonnet model split.
+- Known issue: if one publish run misses a post, the next run publishes the oldest one and the queue stays one
+  behind until a free run. Backlog is visible as approved posts with past slots.
 
 ### 2026-12-04
 
