@@ -527,7 +527,36 @@ async function recordStats(b) {
   return { recorded: true };
 }
 
+/** Autonomous outreach reporting: the profile's own task records what it did on LinkedIn. Only for the owner profile, only when live (score unlocked), only for approved drafts. */
+async function recordOutreach(b) {
+  const p = await getProfile(b.slug);
+  requireLive(p);
+  const id = Number(b.prospect_id) || 0;
+  const pr = await query("SELECT * FROM prospects WHERE id=$1", [id]);
+  if (!pr.length) throw new FleetError("prospect not found", 404);
+  if (pr[0].owner_profile_id !== p.id) throw new FleetError("prospect belongs to another profile (or is unclaimed)", 409);
+  const ev = String(b.event || "");
+  if (ev === "followed") {
+    await query("UPDATE prospects SET followed_at=COALESCE(followed_at, now()) WHERE id=$1", [id]);
+  } else if (["invite_sent", "dm1_sent", "fu1_sent", "fu2_sent"].includes(ev)) {
+    const kind = ev.replace("_sent", "").replace("invite", "invite");
+    const d = await query("SELECT id FROM drafts WHERE prospect_id=$1 AND kind=$2 AND approval='approved' AND sent_at IS NULL ORDER BY id LIMIT 1", [id, kind]);
+    if (!d.length) throw new FleetError(`no approved unsent ${kind} draft for this person`, 409);
+    await markSent({ entity: "draft", id: d[0].id });
+  } else if (ev === "connected") {
+    const r = await query("UPDATE prospects SET status='connected', connected_at=COALESCE(connected_at, now()) WHERE id=$1 AND status='invited' RETURNING id", [id]);
+    if (!r.length) throw new FleetError("prospect must be 'invited' first", 409);
+  } else if (ev === "meeting") {
+    const when = b.at ? new Date(b.at) : null;
+    if (!when || Number.isNaN(when.getTime())) throw new FleetError("meeting needs a valid 'at' time", 422);
+    await query("UPDATE prospects SET meeting_at=$2 WHERE id=$1", [id, when.toISOString()]);
+  } else throw new FleetError("event must be followed|invite_sent|connected|dm1_sent|fu1_sent|fu2_sent|meeting");
+  await log(p.id, "outreach", { prospect_id: id, event: ev, note: `${pr[0].name}: ${ev}` });
+  return { ok: true, event: ev };
+}
+
 const FLEET = {
+  record_outreach: recordOutreach,
   record_stats: recordStats,
   record_event: recordEvent,
   pending_onboarding: pendingOnboarding,
