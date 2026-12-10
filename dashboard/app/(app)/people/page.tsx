@@ -12,7 +12,7 @@ export default async function People() {
   return (
     <>
       <SectionHead title="People" desc="Everyone your profiles have picked, with where each conversation stands." />
-      <PeopleTable rows={data} profiles={profiles.map((p) => p.name)} />
+      <PeopleTable rows={data} profiles={[...profiles.map((p) => p.name), ...(data.some((r) => !r.profile) ? ["Not picked yet"] : [])]} />
     </>
   );
 }

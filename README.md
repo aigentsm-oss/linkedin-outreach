@@ -132,6 +132,10 @@ sidebar with Workspace and Manage groups, a top bar with a notification bell, an
 - **Settings** (`/settings`): the auto-approve switch and the rules that are always on.
 - **Sign in** (`/login`).
 
+The sidebar has real icons, live badges (replies waiting on Conversations, items waiting on Approvals), a "Your
+profiles" list with a status dot for each profile, an auto-approve chip, a collapse button, and a slide-in menu on
+phones. People shows everyone in the database, including people no profile has picked yet.
+
 The API (`/api/fleet`, `/api/ui`, `/api/login`), the database and the tests are unchanged.
 
 ## Setup
@@ -246,7 +250,7 @@ db/schema.sql           Postgres schema
 dashboard/              Next.js app for Vercel (API + UI)
 tests/fleet.test.mjs    guard tests
 docs/                   run guide, architecture, automation forecast
-scripts/                start-dashboard.cmd, install-skills.ps1, local-demo.cmd, seed-demo.mjs
+scripts/                start-dashboard.cmd, install-skills.ps1, local-demo.cmd, seed-demo.mjs, pull-real-data.mjs
 templates/voice.md      core voice template, one filled copy per profile in the database
 ```
 

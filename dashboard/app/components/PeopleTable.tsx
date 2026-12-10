@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Avatar, StatusPill, PERSON_STATUS, fmtDate } from "./bits";
 
-export type PersonRow = { id: number; name: string; role: string; company: string; country: string; industry: string; status: string; profile: string; last_at: string | null; meeting_at: string | null };
+export type PersonRow = { id: number; name: string; role: string; company: string; country: string; industry: string; status: string; profile: string | null; last_at: string | null; meeting_at: string | null };
+const WAITING = "Not picked yet";
 
 /** Search and filter the people list in the browser. */
 export default function PeopleTable({ rows, profiles }: { rows: PersonRow[]; profiles: string[] }) {
@@ -12,7 +13,7 @@ export default function PeopleTable({ rows, profiles }: { rows: PersonRow[]; pro
   const [who, setWho] = useState("");
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return rows.filter((r) => (!who || r.profile === who) && (!status || r.status === status) && (!s || [r.name, r.role, r.company, r.country, r.industry].join(" ").toLowerCase().includes(s)));
+    return rows.filter((r) => (!who || (r.profile || WAITING) === who) && (!status || r.status === status) && (!s || [r.name, r.role, r.company, r.country, r.industry].join(" ").toLowerCase().includes(s)));
   }, [rows, q, status, who]);
   return (
     <>
@@ -30,7 +31,7 @@ export default function PeopleTable({ rows, profiles }: { rows: PersonRow[]; pro
           <input className="field search" placeholder="Search name, role, company or country" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
           <select className="field" style={{ width: "auto" }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
             <option value="">All statuses</option>
-            {Object.entries(PERSON_STATUS).filter(([k]) => k !== "new").map(([k, v]) => <option key={k} value={k}>{v.text}</option>)}
+            {Object.entries(PERSON_STATUS).map(([k, v]) => <option key={k} value={k}>{v.text}</option>)}
           </select>
           <span className="sub">{shown.length} of {rows.length}</span>
         </div>
@@ -41,7 +42,7 @@ export default function PeopleTable({ rows, profiles }: { rows: PersonRow[]; pro
               {shown.map((r) => (
                 <tr key={r.id}>
                   <td><div className="personcell"><Avatar name={r.name} small /><div><b>{r.name || "Unnamed"}</b><div className="sub">{[r.role, r.company].filter(Boolean).join(" at ") || "No details"}</div></div></div></td>
-                  <td>{r.profile}</td>
+                  <td>{r.profile || <span className="muted">{WAITING}</span>}</td>
                   <td>{[r.industry, r.country].filter(Boolean).join(", ") || "Not set"}</td>
                   <td><StatusPill status={r.status} />{r.meeting_at ? <> <span className="pill amber">Meeting</span></> : null}</td>
                   <td suppressHydrationWarning>{fmtDate(r.last_at)}</td>

@@ -17,6 +17,20 @@ value. Delete the `.local-demo.pglite` folder to start over.
 The script forces `DATABASE_URL` to the local folder, so it ignores the live database in `dashboard/.env.local`.
 `scripts/seed-demo.mjs` refuses to run unless `DATABASE_URL` starts with `pglite:`.
 
+## See the dashboard on a read-only copy of your real data
+
+```powershell
+$env:SOURCE_DATABASE_URL = "<live connection string>"
+$env:DATABASE_URL = "pglite:./.real-copy.pglite"
+node scripts\pull-real-data.mjs
+```
+
+This copies your real profiles, people, posts and events into a local folder, then you start the dashboard against
+it (`DATABASE_URL` set to the same `pglite:` folder, `next dev -H 127.0.0.1 -p 3100`). The live database is only
+read, inside a read-only transaction that is rolled back, and the script refuses to write anywhere but a local
+`pglite:` folder. The copy is git-ignored and stays on this PC. Start the server with `-H 127.0.0.1` so only this
+PC can open it. Tables that are new in this build (accounts, replies) start empty in the copy.
+
 ## Run the tests
 
 ```powershell

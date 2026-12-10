@@ -9,13 +9,15 @@ const LABEL: Record<string, { text: string; tone: "" | "green" | "amber" | "red"
   needs_signin: { text: "Sign in needed", tone: "red" },
 };
 
-function Row({ slug, provider, a, url }: { slug: string; provider: "linkedin" | "bni"; a: any; url?: string | null }) {
+function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linkedin" | "bni"; a: any; url?: string | null; hint?: string }) {
   const { run, err, busy } = useAct();
   const s = LABEL[a.status] || LABEL.not_connected;
   return (
     <div className="listrow">
       <div className="grow">
         <div className="name">{provider === "linkedin" ? "LinkedIn" : "BNI"}</div>
+        {url ? <div className="sub"><a href={url} target="_blank" rel="noreferrer noopener">{url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></div> : null}
+        {hint ? <div className="sub">{hint}</div> : null}
         {a.note ? <div className="sub">{a.note}</div> : null}
         {err ? <div className="err">{err}</div> : null}
       </div>
@@ -34,7 +36,7 @@ export default function ConnectCards({ senders }: { senders: any[] }) {
         <div className="card" key={s.slug}>
           <div className="listrow" style={{ paddingTop: 0 }}><Avatar name={s.name} /><div className="grow"><div className="name">{s.name}</div><div className="sub">Profile strength {s.score ?? "not checked"} · outreach {s.score != null && s.score >= s.outreach_unlock ? "unlocked" : "locked"}</div></div></div>
           <Row slug={s.slug} provider="linkedin" a={s.linkedin} url={s.linkedin_url} />
-          <Row slug={s.slug} provider="bni" a={s.bni} url={s.bni_url} />
+          <Row slug={s.slug} provider="bni" a={s.bni} url={s.bni_url} hint={s.bni_member ? (s.chapter ? `BNI member, chapter ${s.chapter}` : "BNI member") : "Not a BNI member yet"} />
         </div>
       ))}
     </div>

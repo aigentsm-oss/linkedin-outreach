@@ -392,13 +392,26 @@ test("today: plain-language briefing, the line, and one sentence per profile", a
   assert.equal(briefing({ totals: { claimed_today: 0, connected: 0, meetings: 0, replies_waiting: 0 }, senders: [], notes: [], waiting: 0 }).headline, "All clear. Nothing needs you today.");
 });
 
+test("sidebar data: profiles with counts", async () => {
+  const { sidebarData } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]); await mkProfile("b", "B", ["y"]);
+  await load(2, () => "");
+  const [p1] = (await F("claim", { slug: "a", n: 2 })).claimed;
+  await F("record_reply", { prospect_id: p1.id, inbound: "Hello" });
+  const s = await sidebarData();
+  assert.deepEqual(s.profiles.map((p) => [p.slug, p.replies_waiting, p.accounts_connected]), [["a", 1, 0], ["b", 0, 0]]);
+  assert.equal(s.replies_waiting, 1);
+});
+
 test("people and conversations lists", async () => {
   const { peopleList, conversations } = await import("../dashboard/lib/fleet.mjs");
   await mkProfile("a", "A", ["x"]);
   await load(3, () => "");
-  assert.equal((await peopleList()).length, 0, "unowned people are not listed");
+  const before = await peopleList();
+  assert.deepEqual([before.length, before[0].profile, before[0].status], [3, null, "new"], "people nobody picked yet are listed with no profile");
   const got = (await F("claim", { slug: "a", n: 3 })).claimed;
-  assert.equal((await peopleList()).length, 3);
+  const after = await peopleList();
+  assert.deepEqual([after.length, after.every((p) => p.profile === "A")], [3, true]);
   assert.equal((await conversations()).length, 0, "picked people are not conversations yet");
   await F("record_reply", { prospect_id: got[1].id, inbound: "Tell me more" });
   const c = await conversations();

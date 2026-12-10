@@ -1225,15 +1225,25 @@ export async function adviceInputs(slug) {
 
 // ---------- lists for the People and Conversations pages ----------
 
-/** Everyone who belongs to a profile, newest activity first. */
+/** Everyone in the database, newest activity first. People no profile has picked yet have a null profile. */
 export async function peopleList(limit = 500) {
   return query(
     `SELECT pr.id, pr.name, pr.role, pr.company, pr.country, pr.industry, pr.source, pr.status, pr.match_status,
             p.name AS profile, p.slug AS profile_slug,
             GREATEST(pr.created_at, pr.connected_at, pr.replied_at, pr.meeting_at) AS last_at, pr.meeting_at
        FROM prospects pr LEFT JOIN profiles p ON p.id = pr.owner_profile_id
-      WHERE pr.owner_profile_id IS NOT NULL
       ORDER BY last_at DESC NULLS LAST, pr.id DESC LIMIT $1`, [limit]);
+}
+
+/** What the sidebar shows: each profile with one plain status, plus the counts for the badges. */
+export async function sidebarData() {
+  const profiles = await query(
+    `SELECT p.slug, p.name, p.score, p.outreach_unlock AS unlock, p.card_status,
+            (SELECT count(*) FROM connected_accounts a WHERE a.profile_id = p.id AND a.status = 'connected')::int AS accounts_connected,
+            (SELECT count(*) FROM replies r WHERE r.profile_id = p.id AND r.status IN ('awaiting_human','failed'))::int AS replies_waiting
+       FROM profiles p ORDER BY p.id`);
+  const replies = profiles.reduce((n, p) => n + p.replies_waiting, 0);
+  return { profiles, replies_waiting: replies };
 }
 
 /** One row per conversation: people who were asked, said yes, are talking or replied. People who need an answer come first. */
