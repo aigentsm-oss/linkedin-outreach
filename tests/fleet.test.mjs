@@ -302,6 +302,50 @@ test("daily 5 mixes categories, first message carries the industry angle, send t
   assert.deepEqual((await F("due_to_send", { slug: "a" })).due.map((d) => d.draft_id), [ids[0]]);
 });
 
+test("replies: the owner writes, only the dashboard door can save text, the worker sends once, failures come back", async () => {
+  const { notifications, notificationCount } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]); await mkProfile("b", "B", ["y"]);
+  await load(2, () => "");
+  const [p1, p2] = (await F("claim", { slug: "a", n: 2 })).claimed;
+
+  await F("record_reply", { prospect_id: p1.id, note: "replied", inbound: "Sounds interesting, tell me more" });
+  await F("record_reply", { prospect_id: p1.id, note: "replied again", inbound: "Actually, can you send details?" });
+  let rows = await query("SELECT id, status, inbound_text FROM replies WHERE prospect_id=$1", [p1.id]);
+  assert.equal(rows.length, 1, "a second message does not open a second box while the first is unanswered");
+  assert.equal(rows[0].inbound_text, "Actually, can you send details?");
+  assert.equal((await query("SELECT status FROM prospects WHERE id=$1", [p1.id]))[0].status, "replied");
+  const id = rows[0].id;
+
+  await reject(F("reply_save", { id, body: "hi" }), /unknown action/);
+  await reject(U("reply_save", { id, body: "   " }), /Write your reply/);
+  await reject(U("reply_save", { id, body: "Hi {{name}}" }), /placeholder/);
+  assert.equal((await F("due_replies", { slug: "a" })).due.length, 0, "nothing is sent before the owner saves");
+  assert.ok((await notifications()).some((n) => n.kind === "reply_waiting"));
+  assert.ok((await notificationCount()) >= 1);
+
+  await U("reply_save", { id, body: "Happy to. Here are the details." });
+  assert.deepEqual((await F("due_replies", { slug: "a" })).due.map((d) => [d.id, d.body]), [[id, "Happy to. Here are the details."]]);
+  assert.equal((await F("due_replies", { slug: "b" })).due.length, 0, "another sender sees nothing");
+  await reject(F("reply_sent", { slug: "b", id }), /another profile/);
+
+  await F("reply_sent", { slug: "a", id });
+  await reject(F("reply_sent", { slug: "a", id }), /not ready/);
+  await reject(U("reply_save", { id, body: "Edit after send" }), /already sent/);
+  assert.equal((await F("due_replies", { slug: "a" })).due.length, 0, "a reply is sent once");
+
+  await F("record_reply", { prospect_id: p2.id, inbound: "Not now, thanks" });
+  const id2 = (await query("SELECT id FROM replies WHERE prospect_id=$1", [p2.id]))[0].id;
+  await U("reply_save", { id: id2, body: "Understood, thanks for letting me know." });
+  await F("reply_failed", { slug: "a", id: id2, note: "wrong conversation open" });
+  assert.equal((await query("SELECT status FROM replies WHERE id=$1", [id2]))[0].status, "failed");
+  assert.ok((await notifications()).some((n) => n.kind === "reply_failed" && /wrong conversation/.test(n.text)));
+  await U("reply_save", { id: id2, body: "Understood, thanks for letting me know." });
+  assert.equal((await F("due_replies", { slug: "a" })).due.length, 1, "owner can save again to retry");
+  await F("reply_failed", { slug: "a", id: id2, note: "again" });
+  await U("reply_dismiss", { id: id2 });
+  assert.equal((await query("SELECT status FROM replies WHERE id=$1", [id2]))[0].status, "dismissed");
+});
+
 test("strategy card: worker drafts, owner edits and approves, every gap category needs an angle, approved card is protected", async () => {
   const { getCard, cleanStrategy } = await import("../dashboard/lib/fleet.mjs");
   await mkProfile("a", "A", ["x"]);

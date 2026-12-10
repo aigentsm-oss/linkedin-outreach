@@ -197,7 +197,7 @@ def main():
     p = sub.add_parser("claim"); p.add_argument("--slug", required=True); p.add_argument("--n", type=int, default=10)
     p = sub.add_parser("due"); p.add_argument("--slug", required=True)
     p = sub.add_parser("find"); p.add_argument("--slug", required=True); p.add_argument("query")
-    p = sub.add_parser("reply"); p.add_argument("--prospect", type=int); p.add_argument("--url"); p.add_argument("--note", default="")
+    p = sub.add_parser("reply"); p.add_argument("--prospect", type=int); p.add_argument("--url"); p.add_argument("--note", default=""); p.add_argument("--text", default="", help="the prospect's message, shown to the owner in the reply box")
     p = sub.add_parser("queue-draft")
     p.add_argument("--slug", required=True); p.add_argument("--prospect", type=int, required=True)
     p.add_argument("--kind", required=True, choices=["invite", "dm1", "fu1", "fu2"]); p.add_argument("--file", required=True)
@@ -239,7 +239,7 @@ def main():
     elif a.cmd == "reply":
         if not a.prospect and not a.url:
             die("give --prospect or --url")
-        out(api("record_reply", prospect_id=a.prospect, url=a.url, note=a.note))
+        out(api("record_reply", prospect_id=a.prospect, url=a.url, note=a.note, inbound=a.text))
     elif a.cmd == "queue-draft":
         text = read(a.file)
         out(api("queue_draft", slug=a.slug, prospect_id=a.prospect, kind=a.kind, body=text, humanizer_score=human_score(text, short=True)))

@@ -42,28 +42,23 @@ not log in to LinkedIn or read the inbox with a browser tool.
 4. **Stop the sequence.**
 
    ```bash
-   python fleet/fleet.py reply --prospect <id> --note "<one line>"
+   python fleet/fleet.py reply --prospect <id> --note "<one line>" --text "<the prospect's message, word for word>"
    ```
 
-   This marks them replied and cancels every unsent follow-up for them. It cannot
-   be undone from here. A person who says "not interested" or "stop" gets the same
-   call, plus a short, warm, final decline reply and nothing after it.
+   This marks them replied, cancels every unsent follow-up for them, and puts their
+   message in the owner's reply box on the dashboard. It cannot be undone from here.
 
-5. **Draft the replies** for the buckets that get one, exactly as `li-inbox`
-   says (LEAD answered in full for free, RECRUITER three questions or one line,
-   ASK done or declined cleanly), in this profile's voice, humanized with
-   `li-human`. Queue each as a reply:
+5. **Do not write the reply.** The owner writes every reply to a prospect by hand in
+   the dashboard (Notifications, or the lead page) and presses Save. Claude only
+   sends what the owner saved, in `li-fleet-outreach` step 6b. Say what bucket each
+   reply is in (LEAD, RECRUITER, PEER, ASK) so the owner can see what matters first,
+   but do not suggest wording.
 
-   ```bash
-   python fleet/fleet.py queue-comment --slug <slug> --kind reply --author "<name>" --file <reply.txt>
-   ```
-
-6. **Report** counts per bucket, who was marked replied, which replies are queued
-   for approval, and which messages were SPAM with no reply.
+6. **Report** counts per bucket, who was marked replied and is now waiting for the
+   owner, and which messages were SPAM with no reply.
 
 ## Never
 
-- Never reply to or contact anyone outside the database as outreach. Inbound
-  messages from strangers may be answered, but they are not added to the list.
-- Never send a reply. The human approves it and sends it by hand.
+- Never reply to or contact anyone outside the database as outreach.
+- Never write or send a reply to a prospect. The owner writes it; only a saved reply is sent.
 - Never keep a sequence running after a reply.

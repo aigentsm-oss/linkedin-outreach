@@ -308,6 +308,13 @@ async function recordReply(b) {
   if (!pr.length) throw new FleetError("prospect not found", 404);
   await stopProspect(id, "replied", "prospect replied: sequence stopped");
   await log(pr[0].owner_profile_id, "reply", { prospect_id: id, note: b.note || "" });
+  // Open a reply for the OWNER to answer. The AI never writes it.
+  const inbound = String(b.inbound || b.note || "").slice(0, 2000);
+  if (pr[0].owner_profile_id) {
+    const open = await query("SELECT id, status FROM replies WHERE prospect_id=$1 AND status IN ('awaiting_human','ready') ORDER BY id DESC LIMIT 1", [id]);
+    if (!open.length) await query("INSERT INTO replies (prospect_id, profile_id, inbound_text) VALUES ($1,$2,$3)", [id, pr[0].owner_profile_id, inbound]);
+    else if (open[0].status === "awaiting_human" && b.inbound) await query("UPDATE replies SET inbound_text=$2 WHERE id=$1", [open[0].id, inbound]);
+  }
   return { stopped: true, prospect_id: id };
 }
 
@@ -832,7 +839,86 @@ async function dueToSend(b) {
   return { due, waiting: wait[0].n };
 }
 
+// ---------- replies: the owner writes, the worker sends ----------
+
+/** What the worker may send now: replies the owner saved. Each is sent once, to that prospect only. */
+async function dueReplies(b) {
+  const p = await getProfile(b.slug);
+  return {
+    due: await query(
+      `SELECT r.id, r.body, r.inbound_text, pr.id AS prospect_id, pr.name, pr.url
+         FROM replies r JOIN prospects pr ON pr.id=r.prospect_id
+        WHERE r.profile_id=$1 AND r.status='ready' ORDER BY r.ready_at`, [p.id]),
+  };
+}
+
+async function ownReadyReply(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("SELECT * FROM replies WHERE id=$1", [Number(b.id) || 0]);
+  if (!r.length) throw new FleetError("reply not found", 404);
+  if (r[0].profile_id !== p.id) throw new FleetError("this reply belongs to another profile", 409);
+  if (r[0].status !== "ready") throw new FleetError(`reply is ${r[0].status}, not ready to send`, 409);
+  return { p, r: r[0] };
+}
+
+async function replySent(b) {
+  const { p, r } = await ownReadyReply(b);
+  await query("UPDATE replies SET status='sent', sent_at=now(), fail_note='' WHERE id=$1", [r.id]);
+  await log(p.id, "reply_sent", { prospect_id: r.prospect_id });
+  return { ok: true, status: "sent" };
+}
+
+async function replyFailed(b) {
+  const { p, r } = await ownReadyReply(b);
+  await query("UPDATE replies SET status='failed', fail_note=$2 WHERE id=$1", [r.id, String(b.note || "").slice(0, 300)]);
+  await log(p.id, "reply_failed", { prospect_id: r.prospect_id, note: String(b.note || "").slice(0, 200) });
+  return { ok: true, status: "failed" };
+}
+
+export async function replyRows(prospectId) {
+  return query("SELECT id, inbound_text, body, status, fail_note, created_at, ready_at, sent_at FROM replies WHERE prospect_id=$1 ORDER BY id DESC", [Number(prospectId) || 0]);
+}
+
+// ---------- notifications: one list of what needs the owner ----------
+
+const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft"]);
+
+export async function notifications(limit = 50) {
+  const out = [];
+  const rep = await query(
+    `SELECT r.id, r.status, r.created_at AS at, r.inbound_text, r.fail_note, pr.id AS prospect_id, pr.name, p.name AS sender
+       FROM replies r JOIN prospects pr ON pr.id=r.prospect_id JOIN profiles p ON p.id=r.profile_id
+      WHERE r.status IN ('awaiting_human','failed') ORDER BY r.created_at DESC LIMIT 30`);
+  for (const r of rep)
+    out.push({ kind: r.status === "failed" ? "reply_failed" : "reply_waiting", at: r.at, href: `/lead/${r.prospect_id}`, reply_id: r.id,
+      text: r.status === "failed" ? `Sending your reply to ${r.name || "a prospect"} failed: ${r.fail_note || "no reason given"}` : `${r.name || "A prospect"} replied to ${r.sender}. Your answer is waiting.`,
+      preview: r.inbound_text });
+  const acc = await query(
+    `SELECT pr.id, pr.name, pr.connected_at AS at, p.name AS sender FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
+      WHERE pr.connected_at >= now() - interval '3 days' ORDER BY pr.connected_at DESC LIMIT 20`);
+  for (const a of acc) out.push({ kind: "accepted", at: a.at, href: `/lead/${a.id}`, text: `${a.name || "Someone"} accepted ${a.sender}'s request.` });
+  const sign = await query(
+    `SELECT p.name, a.provider, COALESCE(a.last_checked_at, a.requested_at, now()) AS at, a.note
+       FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='needs_signin'`);
+  for (const s of sign) out.push({ kind: "signin_needed", at: s.at, href: "/connect", text: `${s.name}: sign in to ${s.provider === "bni" ? "BNI" : "LinkedIn"} in the Claude browser. ${s.note || ""}`.trim() });
+  const blocked = await query(
+    `SELECT e.at, COALESCE(p.name,'') AS sender, e.detail->>'note' AS note FROM events e LEFT JOIN profiles p ON p.id=e.profile_id
+      WHERE e.kind='outreach_blocked' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
+  for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/activity", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
+  const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
+  for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/card/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  out.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
+  return out.slice(0, limit);
+}
+
+export async function notificationCount() {
+  return (await notifications(100)).filter((n) => ACTIONABLE.has(n.kind)).length;
+}
+
 const FLEET = {
+  due_replies: dueReplies,
+  reply_sent: replySent,
+  reply_failed: replyFailed,
   claim_daily: claimDaily,
   assign_send_times: assignSendTimes,
   due_to_send: dueToSend,
@@ -983,6 +1069,23 @@ const UI = {
     await query("UPDATE profiles SET card_status='approved' WHERE id=$1", [p.id]);
     await log(p.id, "card_approved", {});
     return { ok: true, card_status: "approved" };
+  },
+  // Owner door only: the reply text is written by the owner and nobody else. Save makes it ready; the worker sends it once.
+  async reply_save(b) {
+    const body = String(b.body || "").trim();
+    if (!body) throw new FleetError("Write your reply first", 422);
+    if (body.length > 2000) throw new FleetError("Keep the reply under 2000 characters", 422);
+    if (body.includes("{{")) throw new FleetError("The reply has an unfilled {{placeholder}}", 422);
+    const r = await query("SELECT id, status FROM replies WHERE id=$1", [Number(b.id) || 0]);
+    if (!r.length) throw new FleetError("reply not found", 404);
+    if (!["awaiting_human", "ready", "failed"].includes(r[0].status)) throw new FleetError(`this reply is already ${r[0].status}`, 409);
+    await query("UPDATE replies SET body=$2, status='ready', ready_at=now(), fail_note='' WHERE id=$1", [r[0].id, body]);
+    return { ok: true, status: "ready" };
+  },
+  async reply_dismiss(b) {
+    const r = await query("UPDATE replies SET status='dismissed' WHERE id=$1 AND status IN ('awaiting_human','failed') RETURNING id", [Number(b.id) || 0]);
+    if (!r.length) throw new FleetError("only a reply that is waiting or failed can be dismissed", 409);
+    return { ok: true, status: "dismissed" };
   },
   async disconnect_account(b) {
     const p = await getProfile(b.slug);

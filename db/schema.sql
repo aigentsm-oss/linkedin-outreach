@@ -187,6 +187,23 @@ CREATE TABLE IF NOT EXISTS connected_accounts (
   UNIQUE (profile_id, provider)
 );
 
+-- A prospect's reply and the answer the OWNER writes. The AI never writes `body`: only the signed-in dashboard door can.
+-- Flow: awaiting_human (reply seen) -> ready (owner pressed Save) -> sent (worker sent it) | failed (owner can Save again).
+CREATE TABLE IF NOT EXISTS replies (
+  id            SERIAL PRIMARY KEY,
+  prospect_id   INT NOT NULL REFERENCES prospects(id),
+  profile_id    INT NOT NULL REFERENCES profiles(id),
+  inbound_text  TEXT NOT NULL DEFAULT '',
+  body          TEXT,
+  status        TEXT NOT NULL DEFAULT 'awaiting_human'
+                CHECK (status IN ('awaiting_human','ready','sent','failed','dismissed')),
+  fail_note     TEXT DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ready_at      TIMESTAMPTZ,
+  sent_at       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS replies_open_idx ON replies(profile_id, status);
+
 -- Row-level security with no policies: on Supabase this shuts the public API (anon / authenticated
 -- keys) out of every table. The dashboard connects with the database role, which bypasses RLS.
 -- Prospect names and companies are personal data and must never be readable through the API.
@@ -202,3 +219,4 @@ ALTER TABLE events            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE settings          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE profile_stats      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE connected_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE replies            ENABLE ROW LEVEL SECURITY;

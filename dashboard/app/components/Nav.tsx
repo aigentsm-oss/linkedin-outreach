@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { overview, pendingQueue, toDoQueue, navLeads } from "../../lib/fleet.mjs";
+import { overview, pendingQueue, toDoQueue, navLeads, notificationCount } from "../../lib/fleet.mjs";
 
 const TAG: Record<string, string> = { connected: "Connected", messaged: "Messaged", replied: "Replied", invited: "Invited" };
 
 export default async function Nav() {
-  const [rows, waiting, ready, leads]: [any[], any[], any[], any[]] = await Promise.all([overview(), pendingQueue(), toDoQueue(), navLeads()]);
+  const [rows, waiting, ready, leads, alerts]: [any[], any[], any[], any[], number] = await Promise.all([overview(), pendingQueue(), toDoQueue(), navLeads(), notificationCount()]);
   const byProfile = new Map<string, any[]>();
   for (const l of leads) { if (!byProfile.has(l.profile)) byProfile.set(l.profile, []); byProfile.get(l.profile)!.push(l); }
   return (
@@ -12,6 +12,7 @@ export default async function Nav() {
       <b className="brand">Fleet Control</b>
       <nav className="sidelinks">
         <Link href="/">Dashboard</Link>
+        <Link href="/notifications">Notifications {alerts > 0 && <span className="badge">{alerts}</span>}</Link>
         <Link href="/outreach">Outreach inbox</Link>
         <Link href="/approvals">Needs your OK {waiting.length > 0 && <span className="badge">{waiting.length}</span>}</Link>
         <Link href="/todo">Ready to go out {ready.length > 0 && <span className="badge calm">{ready.length}</span>}</Link>

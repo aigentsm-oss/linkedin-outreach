@@ -41,8 +41,10 @@ export const PHASES = [
   {
     id: 5, title: "Reply box and notifications",
     items: [
-      { text: "replies table and reply box (you write, Save sends)", state: "todo" },
-      { text: "Notifications panel", state: "todo" },
+      { text: "replies table and reply box (you write, Save queues it, only the dashboard can save text)", state: "tested" },
+      { text: "Worker sends your saved reply once, to that person only; failures come back to you", state: "tested" },
+      { text: "Notifications panel and sidebar count", state: "tested" },
+      { text: "Worker step that sends replies in LinkedIn messaging (needs a live run in your signed-in browser)", state: "building" },
     ],
   },
   {

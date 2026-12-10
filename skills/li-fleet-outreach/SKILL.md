@@ -75,8 +75,17 @@ the sender who is signed in right now and nobody else.
    person's profile. Newly connected: record `{"event":"connected"}`. Then handle
    `fleet.py due --slug <slug>` as in `li-fleet-followup`: write, humanize, queue,
    assign send times, and send only when due. A reply from a prospect: run
-   `fleet.py reply --prospect <id> --note "<one line>"`; do **not** answer it.
-   A meeting agreed: record `{"event":"meeting","at":"<ISO time with offset>"}`.
+   `fleet.py reply --prospect <id> --note "<one line>" --text "<their message, word for word>"`;
+   do **not** write an answer. A meeting agreed: record
+   `{"event":"meeting","at":"<ISO time with offset>"}`.
+
+6b. **Send the owner's replies.** `fleet.py raw due_replies --file -` with
+   `{"slug":"<slug>"}` lists replies the owner wrote and saved. For each one: open
+   that person's conversation, confirm the name at the top matches `name`, paste
+   `body` exactly as written (no edits, no additions), read it back, send once. Then
+   `fleet.py raw reply_sent --file -` with `{"slug","id"}`. If anything fails (wrong
+   thread, send button missing, warning), do not retry: `fleet.py raw reply_failed`
+   with `{"slug","id","note":"<what happened>"}`. The owner sees it in Notifications.
 
 7. **Record the run.** `record_event` kind `outreach_run`, note: claimed N,
    verified N, mismatched N, invites N, connected N, replies N.

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
-import { leadDetail } from "../../../lib/fleet.mjs";
+import { leadDetail, replyRows } from "../../../lib/fleet.mjs";
+import ReplyBox from "../../components/ReplyBox";
 import { PROSPECT_STATUS } from "../../../lib/labels";
 import Nav from "../../components/Nav";
 import OutreachActions from "../../components/OutreachActions";
@@ -30,6 +31,7 @@ function summary(l: any, byKind: Record<string, any>, replies: any[]) {
 export default async function Lead({ params }: { params: { id: string } }) {
   requireSession();
   const { lead: l, msgs, replies }: any = await leadDetail(params.id);
+  const replyBoxes: any[] = await replyRows(params.id);
   const byKind: Record<string, any> = Object.fromEntries(msgs.map((m: any) => [m.kind, m]));
   const timeline: [string, any][] = [["Added", l.created_at], ["Followed", l.followed_at], ["Connected", l.connected_at], ["Replied", l.replied_at], ["Meeting", l.meeting_at]];
   return (
@@ -71,6 +73,8 @@ export default async function Lead({ params }: { params: { id: string } }) {
             <div className="msg" key={i}><div className="msgmeta"><b>Their reply</b><span className="muted">{fmt(r.at)}</span></div><div className="bubble reply">{r.note || "Marked as replied."}</div></div>
           ))}
         </div>
+        {replyBoxes.length > 0 && <h2>Your replies</h2>}
+        {replyBoxes.map((r) => <ReplyBox key={r.id} reply={r} who={l.name || undefined} />)}
       </main>
     </>
   );
