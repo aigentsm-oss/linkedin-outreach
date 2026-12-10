@@ -1,4 +1,3 @@
-import "./globals.css";
 import type { ReactNode } from "react";
 
 export const metadata = { title: "Fleet Control", robots: { index: false, follow: false } };

@@ -114,6 +114,10 @@ late. Models: Haiku for publishing, Sonnet for drafting and scoring.
 
 ## Dashboard pages
 
+> On the `dev` branch every dashboard screen was removed on 2026-12-10 and a new dashboard is being built. The
+> list below describes the screens that were removed. The API (`/api/fleet`, `/api/ui`, `/api/login`), the
+> database and the tests are unchanged.
+
 - **Home:** Auto-approve switch, things waiting, This week metrics (posts live and scheduled, impressions,
   reactions, comments, average humanizer score, what Claude did in 7 days), profile score over time with the
   70 line, the Posts list, and each profile's three steps.
