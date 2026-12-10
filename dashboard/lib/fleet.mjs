@@ -191,10 +191,11 @@ async function claim(b) {
        SELECT x.id FROM prospects x
        WHERE x.status='new' AND x.owner_profile_id IS NULL
          AND (x.found_for_profile_id IS NULL OR x.found_for_profile_id=$1)
+         AND ($3::text IS NULL OR lower(x.industry)=lower($3::text))
          AND NOT EXISTS (SELECT 1 FROM company_owners c WHERE c.company_norm<>'' AND c.company_norm=x.company_norm AND c.profile_id<>$1)
        ORDER BY x.id LIMIT $2 FOR UPDATE SKIP LOCKED)
-     RETURNING id, url, name, company, company_norm, role, hook, extra`,
-    [p.id, n]
+     RETURNING id, url, name, company, company_norm, role, hook, extra, industry, country`,
+    [p.id, n, b.industry ? String(b.industry) : null]
   );
   // Company arbitration: the primary key decides who owns a company if two profiles raced.
   const keep = [], lost = [];
@@ -222,6 +223,20 @@ async function queueDraft(b) {
   if (pro.owner_profile_id !== p.id) throw new FleetError(`prospect belongs to another profile (or is unclaimed). '${p.slug}' may not contact them.`, 409);
   if (["replied", "stopped", "closed"].includes(pro.status)) throw new FleetError(`prospect is ${pro.status}: no further messages`, 409);
 
+  // First contact (invite note and first message) must carry the sender's angle for this person's industry.
+  let angle_category = null;
+  if ((b.kind === "invite" || b.kind === "dm1") && pro.industry) {
+    const st = cleanStrategy(p.strategy || {});
+    const cat = Object.keys(st.angle_map).find((k) => k.toLowerCase() === String(pro.industry).toLowerCase());
+    if (cat) {
+      const text = String(b.body).toLowerCase();
+      const words = (st.angle_map[cat].toLowerCase().match(/[a-z]{6,}/g) || []);
+      if (!text.includes(cat.toLowerCase()) && !words.some((w) => text.includes(w)))
+        throw new FleetError(`first message must carry the ${cat} angle ("${st.angle_map[cat]}"). Name the ${cat} problem in your own words.`, 422);
+      angle_category = cat;
+    }
+  }
+
   let due = new Date();
   if (b.kind === "invite") {
     if ((await invitesToday(p.id)) >= p.daily_invite_cap) throw new FleetError(`daily invite cap reached (${p.daily_invite_cap})`, 429);
@@ -237,9 +252,9 @@ async function queueDraft(b) {
     }
   }
   const ins = await query(
-    `INSERT INTO drafts (profile_id,prospect_id,kind,body,humanizer_score,due_at,idem_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
-    [p.id, pro.id, b.kind, b.body, b.humanizer_score, due.toISOString(), b.idem_key || null]
+    `INSERT INTO drafts (profile_id,prospect_id,kind,body,humanizer_score,due_at,idem_key,angle_category)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,
+    [p.id, pro.id, b.kind, b.body, b.humanizer_score, due.toISOString(), b.idem_key || null, angle_category]
   );
   if (!ins.length) {
     const ex = await query("SELECT id, approval FROM drafts WHERE prospect_id=$1 AND kind=$2", [pro.id, b.kind]);
@@ -719,7 +734,108 @@ async function verifyMatch(b) {
   return { ok, match_status: ok ? "matched" : "mismatch", note };
 }
 
+// ---------- daily batch, staggered send times ----------
+
+const DAILY_BATCH = 5;
+
+/** Today's batch for one sender: 5 people spread over the card's gap categories (start rotates daily), then any leftover. */
+async function claimDaily(b) {
+  const p = await getProfile(b.slug);
+  requireLive(p);
+  if (p.card_status !== "approved") throw new FleetError(`approve ${p.slug}'s strategy card first (dashboard, Connect accounts)`, 403);
+  const cats = cleanStrategy(p.strategy || {}).gap_categories;
+  if (!cats.length) throw new FleetError("the strategy card has no gap categories", 422);
+  const used = await query("SELECT COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='claim' AND at >= date_trunc('day', now())", [p.id]);
+  const want = Math.min(DAILY_BATCH - used[0].n, Number(b.n) || DAILY_BATCH);
+  if (want <= 0) throw new FleetError(`daily batch of ${DAILY_BATCH} already claimed for '${p.slug}'`, 429);
+  const day = Math.floor(Date.now() / 86400000);
+  const order = cats.map((_, i) => cats[(i + day) % cats.length]);
+  const per = Math.ceil(want / order.length);
+  const got = [];
+  const attempt = async (n, industry) => {
+    try { got.push(...(await claim({ slug: p.slug, n, industry })).claimed); return true; }
+    catch (e) { if (e instanceof FleetError && e.code === 429) return false; throw e; }
+  };
+  for (const c of order) {
+    if (got.length >= want) break;
+    if (!(await attempt(Math.min(per, want - got.length), c))) break;
+  }
+  if (got.length < want) await attempt(want - got.length, null);
+  const by_industry = {};
+  for (const r of got) by_industry[r.industry || "other"] = (by_industry[r.industry || "other"] || 0) + 1;
+  return { claimed: got, by_industry, wanted: want, batch_left_today: DAILY_BATCH - used[0].n - got.length };
+}
+
+const COUNTRY_TZ = {
+  india: "Asia/Kolkata", in: "Asia/Kolkata", uk: "Europe/London", "united kingdom": "Europe/London", gb: "Europe/London",
+  us: "America/New_York", usa: "America/New_York", "united states": "America/New_York", canada: "America/Toronto",
+  uae: "Asia/Dubai", "united arab emirates": "Asia/Dubai", singapore: "Asia/Singapore", australia: "Australia/Sydney",
+  germany: "Europe/Berlin", france: "Europe/Paris", netherlands: "Europe/Amsterdam", ireland: "Europe/Dublin",
+};
+const validTz = (tz) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
+
+function tzParts(tz, date) {
+  const o = {};
+  for (const x of new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(date)) o[x.type] = +x.value;
+  return o;
+}
+/** UTC milliseconds for a wall-clock time in a time zone. */
+export function localToUtc(y, m, d, h, mi, tz) {
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const o = tzParts(tz, new Date(guess));
+  return guess - (Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute, o.second) - guess);
+}
+const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+const WINDOW_START_MIN = 9 * 60 + 30, WINDOW_LEN_MIN = 8 * 60, MIN_GAP_MS = 7 * 60000;
+
+/** Gives every approved, unsent draft a random send time in its prospect's business hours (09:30 to 17:30 local), at least 7 minutes from any other draft of any sender. */
+async function assignSendTimes(b) {
+  const p = await getProfile(b.slug);
+  const rows = await query(
+    `SELECT d.id, pr.country FROM drafts d JOIN prospects pr ON pr.id=d.prospect_id
+      WHERE d.profile_id=$1 AND d.approval='approved' AND d.sent_at IS NULL AND d.send_at IS NULL ORDER BY d.id`, [p.id]);
+  const taken = (await query("SELECT send_at FROM drafts WHERE send_at IS NOT NULL AND send_at >= now() - interval '1 day'")).map((r) => new Date(r.send_at).getTime());
+  const rng = b.seed != null ? mulberry(Number(b.seed) || 1) : Math.random;
+  const now = Date.now(), out = [], unplaced = [];
+  for (const r of rows) {
+    let tz = COUNTRY_TZ[String(r.country || "").trim().toLowerCase()] || p.timezone || "UTC";
+    if (!validTz(tz)) tz = "UTC";
+    let placed = null;
+    for (let day = 0; day < 3 && !placed; day++) {
+      const o = tzParts(tz, new Date(now + day * 86400000));
+      for (let t = 0; t < 60 && !placed; t++) {
+        const min = WINDOW_START_MIN + Math.floor(rng() * WINDOW_LEN_MIN);
+        const at = localToUtc(o.year, o.month, o.day, Math.floor(min / 60), min % 60, tz);
+        if (at > now + 2 * 60000 && taken.every((x) => Math.abs(x - at) >= MIN_GAP_MS)) placed = at;
+      }
+    }
+    if (!placed) { unplaced.push(r.id); continue; }
+    taken.push(placed);
+    await query("UPDATE drafts SET send_at=$2 WHERE id=$1", [r.id, new Date(placed).toISOString()]);
+    out.push({ draft_id: r.id, send_at: new Date(placed).toISOString(), tz });
+  }
+  await log(p.id, "send_times", { assigned: out.length });
+  return { assigned: out, unplaced };
+}
+
+/** What the worker may send right now for one sender: approved, unsent, send time reached, person verified. */
+async function dueToSend(b) {
+  const p = await getProfile(b.slug);
+  const due = await query(
+    `SELECT d.id AS draft_id, d.kind, d.body, d.send_at, pr.id AS prospect_id, pr.name, pr.url, pr.company, pr.match_status
+       FROM drafts d JOIN prospects pr ON pr.id=d.prospect_id
+      WHERE d.profile_id=$1 AND d.approval='approved' AND d.sent_at IS NULL AND d.send_at IS NOT NULL AND d.send_at <= now()
+        AND pr.status NOT IN ('replied','stopped','closed')
+      ORDER BY d.send_at`, [p.id]);
+  const wait = await query("SELECT count(*)::int AS n FROM drafts WHERE profile_id=$1 AND approval='approved' AND sent_at IS NULL AND (send_at IS NULL OR send_at > now())", [p.id]);
+  return { due, waiting: wait[0].n };
+}
+
 const FLEET = {
+  claim_daily: claimDaily,
+  assign_send_times: assignSendTimes,
+  due_to_send: dueToSend,
   find_candidates: findCandidates,
   verify_match: verifyMatch,
   card_save: cardSave,

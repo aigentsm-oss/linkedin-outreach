@@ -32,9 +32,10 @@ export const PHASES = [
   {
     id: 4, title: "Daily 5 per sender and domain-aware messages",
     items: [
-      { text: "Daily batch of 5 with category mix", state: "todo" },
-      { text: "Staggered random send times across senders", state: "todo" },
-      { text: "First message must use the prospect's industry angle", state: "todo" },
+      { text: "Daily batch of 5 with category mix", state: "tested" },
+      { text: "Staggered random send times across senders (local business hours, 7 minutes apart)", state: "tested" },
+      { text: "First message must use the prospect's industry angle", state: "tested" },
+      { text: "li-fleet-outreach skill and weekday outreach task (needs a live run in your signed-in browser)", state: "building" },
     ],
   },
   {

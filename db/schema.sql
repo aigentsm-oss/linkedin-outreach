@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS drafts (
   UNIQUE (prospect_id, kind)                                 -- one invite / dm1 / fu1 / fu2 per person, ever
 );
 CREATE INDEX IF NOT EXISTS drafts_queue_idx ON drafts(approval, profile_id);
+-- send_at: the randomised moment the worker may send this (inside the prospect's business hours, spaced from every other sender).
+-- angle_category: which industry angle from the sender's strategy card the first message carries.
+ALTER TABLE drafts ADD COLUMN IF NOT EXISTS send_at TIMESTAMPTZ;
+ALTER TABLE drafts ADD COLUMN IF NOT EXISTS angle_category TEXT;
 
 CREATE TABLE IF NOT EXISTS posts (
   id               SERIAL PRIMARY KEY,

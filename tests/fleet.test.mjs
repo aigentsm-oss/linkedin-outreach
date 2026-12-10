@@ -259,6 +259,49 @@ test("search discovery: approved card, on-strategy and hooked only, per-sender p
   await reject(F("find_candidates", { slug: "a", rows: [row(200)] }), /daily search cap/);
 });
 
+test("daily 5 mixes categories, first message carries the industry angle, send times are staggered in local business hours", async () => {
+  await mkProfile("a", "A", ["x"]);
+  const voice = "Short sentences. Opens with a number. Never says synergy. Writes like a person explaining to a friend.";
+  const strategy = { sells: "AI automation", network: ["Marketing"], wants: ["Clinics"], gap_categories: ["Healthcare", "Logistics"], angle_map: { Healthcare: "Cuts appointment paperwork", Logistics: "Automates dispatch updates" } };
+  await reject(F("claim_daily", { slug: "a" }), /strategy card first/);
+  await F("card_save", { slug: "a", voice, strategy }); await U("card_approve", { slug: "a" });
+  const row = (n, industry) => ({ url: `https://www.linkedin.com/in/d-${industry}-${n}/`, name: `Dee ${industry}${n}`, company: `Co ${industry} ${n}`, hook: "Posted about operations this week", country: "UK", industry });
+  await F("find_candidates", { slug: "a", rows: [0, 1, 2, 3].flatMap((n) => [row(n, "Healthcare"), row(n, "Logistics")]) });
+
+  const day = await F("claim_daily", { slug: "a" });
+  assert.equal(day.claimed.length, 5);
+  assert.ok(day.by_industry.Healthcare >= 2 && day.by_industry.Logistics >= 2, `mix was ${JSON.stringify(day.by_industry)}`);
+  await reject(F("claim_daily", { slug: "a" }), /already claimed/);
+
+  const pick = (ind) => day.claimed.filter((x) => x.industry === ind);
+  const hc = pick("Healthcare")[0];
+  await reject(F("queue_draft", { slug: "a", prospect_id: hc.id, kind: "invite", body: "Hi, I would like to connect and share ideas about growth.", humanizer_score: GOOD }), /carry the Healthcare angle/);
+  const bodies = { Healthcare: "I help clinics cut appointment paperwork. Your post on operations caught my eye.", Logistics: "I help teams with dispatch updates. Your post on operations caught my eye." };
+  const ids = [];
+  for (const x of [pick("Healthcare")[0], pick("Healthcare")[1], pick("Logistics")[0]]) {
+    const q = await F("queue_draft", { slug: "a", prospect_id: x.id, kind: "invite", body: bodies[x.industry], humanizer_score: GOOD });
+    assert.equal(q.queued, true);
+    await U("approve", { entity: "draft", id: q.draft_id });
+    ids.push(q.draft_id);
+  }
+  assert.equal((await query("SELECT angle_category FROM drafts WHERE id=$1", [ids[0]]))[0].angle_category, "Healthcare");
+
+  const s = await F("assign_send_times", { slug: "a", seed: 7 });
+  assert.equal(s.assigned.length, 3);
+  assert.deepEqual(s.unplaced, []);
+  const times = s.assigned.map((x) => new Date(x.send_at).getTime()).sort((p, q) => p - q);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 7 * 60000, "senders' sends must be at least 7 minutes apart");
+  for (const t of times) {
+    assert.ok(t > Date.now());
+    const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", hourCycle: "h23" }).format(new Date(t)));
+    assert.ok(h >= 9 && h <= 17, `send hour ${h} is outside London business hours`);
+  }
+  const before = await F("due_to_send", { slug: "a" });
+  assert.deepEqual([before.due.length, before.waiting], [0, 3]);
+  await query("UPDATE drafts SET send_at = now() - interval '1 minute' WHERE id=$1", [ids[0]]);
+  assert.deepEqual((await F("due_to_send", { slug: "a" })).due.map((d) => d.draft_id), [ids[0]]);
+});
+
 test("strategy card: worker drafts, owner edits and approves, every gap category needs an angle, approved card is protected", async () => {
   const { getCard, cleanStrategy } = await import("../dashboard/lib/fleet.mjs");
   await mkProfile("a", "A", ["x"]);
