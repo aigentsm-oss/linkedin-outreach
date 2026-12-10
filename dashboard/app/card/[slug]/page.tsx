@@ -18,7 +18,7 @@ export default async function CardPage({ params }: { params: { slug: string } })
           <div className="card empty">Sender not found. <Link href="/connect">Back to Connect accounts</Link></div>
         ) : (
           <>
-            <h1>{card.name}: voice and strategy card</h1>
+            <h1>{card.name}: voice and plan</h1>
             <p className="lead">
               Claude drafts this after you connect LinkedIn and BNI. Check it, fix anything that is wrong, then approve.
               Every first message uses this card, so the angle for each category matters most.

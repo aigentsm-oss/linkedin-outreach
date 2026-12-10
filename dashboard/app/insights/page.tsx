@@ -29,8 +29,8 @@ export default async function Insights() {
     <>
       <Nav />
       <main>
-        <h1>Insights and advice</h1>
-        <p className="lead">Where results come from, and what each sender should do next. Reach advice uses each sender's own posts only. Senders are never compared on reach.</p>
+        <h1>Results and advice</h1>
+        <p className="lead">Where your results come from, and the next thing each profile can do to get more. Post advice uses each profile's own posts only.</p>
 
         <h2>Where results come from</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))", gap: 14 }}>

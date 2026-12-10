@@ -367,6 +367,31 @@ test("advice: score gaps, reach from own posts only, theme suggestions skip owne
   assert.equal(s.length, 4);
 });
 
+test("today: plain-language briefing, the line, and one sentence per profile", async () => {
+  const { stations, senderStatus, needsList, briefing } = await import("../dashboard/lib/today.mjs");
+  const t = { claimed: 5, matched: 4, invited: 3, connected: 2, messaged: 0, replied: 1, meetings: 0, replies_waiting: 1, claimed_today: 5 };
+  const line = stations(t);
+  assert.deepEqual(line.map((s) => s.label), ["Picked", "Checked", "Asked", "Said yes", "Talking", "Replied", "Meeting"]);
+  assert.deepEqual(line.map((s) => s.lit), [true, true, true, true, false, true, false]);
+
+  const base = { name: "A", accounts_connected: 1, score: 80, unlock: 70, card_status: "approved", replies_waiting: 0 };
+  assert.equal(senderStatus({ ...base, accounts_connected: 0 }).tone, "bad");
+  assert.match(senderStatus({ ...base, score: 60 }).text, /60 of 70 points/);
+  assert.match(senderStatus({ ...base, card_status: "draft" }).text, /check the plan/);
+  assert.match(senderStatus({ ...base, replies_waiting: 2 }).text, /2 replies are waiting/);
+  assert.deepEqual(senderStatus(base), { tone: "ok", text: "Working. Nothing needed from you." });
+
+  const notes = [{ kind: "reply_waiting", text: "Meera replied to A.", preview: "Tell me more", href: "/lead/1" }, { kind: "signin_needed", text: "V: sign in", href: "/connect" }, { kind: "accepted", text: "x", href: "/lead/2" }];
+  const n = needsList(notes, 2);
+  assert.deepEqual(n.map((x) => x.title), ["Someone replied", "2 things to check and approve", "Sign in again"]);
+  const b = briefing({ totals: t, senders: [base, { ...base, name: "V", accounts_connected: 0 }], notes, waiting: 2 });
+  assert.equal(b.headline, "3 things need you today.");
+  assert.ok(b.items.some((i) => /1 person has replied/.test(i.text)));
+  assert.ok(b.items.some((i) => /V is not ready/.test(i.text)));
+  assert.ok(b.items.some((i) => i.good && /2 people have said yes/.test(i.text)));
+  assert.equal(briefing({ totals: { claimed_today: 0, connected: 0, meetings: 0, replies_waiting: 0 }, senders: [], notes: [], waiting: 0 }).headline, "All clear. Nothing needs you today.");
+});
+
 test("theme_add: owned by one sender only, at most 4", async () => {
   await mkProfile("a", "A", ["lead generation basics"]); await mkProfile("b", "B", ["y"]);
   await reject(U("theme_add", { slug: "b", theme: "Lead Generation Basics" }), /already owned by 'a'/);

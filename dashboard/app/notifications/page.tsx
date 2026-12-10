@@ -27,8 +27,8 @@ export default async function Notifications() {
     <>
       <Nav />
       <main>
-        <h1>Notifications</h1>
-        <p className="lead">Everything that needs you, newest first. Replies you write here are sent by Claude at its next run.</p>
+        <h1>Needs you</h1>
+        <p className="lead">Everything that is waiting for you, newest first. Write your reply here and the machine sends it the next time it runs.</p>
         {items.length === 0 && <div className="card empty">Nothing needs you right now.</div>}
         {items.map((n, i) => (
           <div key={i}>

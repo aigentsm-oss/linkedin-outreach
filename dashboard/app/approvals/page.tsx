@@ -17,7 +17,7 @@ export default async function Approvals({ searchParams }: { searchParams: { p?: 
     <>
       <Nav />
       <main>
-        <h1>Needs your OK</h1>
+        <h1>Check and approve</h1>
         <p className="lead">
           Everything below was written by Claude. Read it, then click <b>Approve</b> if you are happy, or <b>Reject</b> if not.
           Nothing is used until you approve it.

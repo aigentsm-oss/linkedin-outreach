@@ -13,7 +13,7 @@ export default async function Todo() {
     <>
       <Nav />
       <main>
-        <h1>Ready to go out</h1>
+        <h1>Ready to send</h1>
         <p className="lead">
           These are approved and not out on LinkedIn yet. When Claude publishes or sends them, they leave this list.
           Until then you can copy the text, do it by hand on the right profile, and click <b>Done</b>.

@@ -17,8 +17,8 @@ export default async function Activity() {
     <>
       <Nav />
       <main>
-        <h1>Activity</h1>
-        <p className="lead">Everything Claude did on its own, newest first.</p>
+        <h1>What the machine did</h1>
+        <p className="lead">Everything it did on its own, newest first. Nothing here needs you.</p>
         <div className="card">
           {rows.length === 0 && <div className="muted">Nothing yet.</div>}
           {rows.map((e) => (

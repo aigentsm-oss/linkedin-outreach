@@ -45,8 +45,8 @@ export default async function Outreach({ searchParams }: { searchParams: { days?
     <>
       <Nav />
       <main className="wide">
-        <h1>Outreach</h1>
-        <p className="lead">Sends, replies and where people drop off. Claude writes every note and follow-up; you send them and mark what happened.</p>
+        <h1>Conversations</h1>
+        <p className="lead">Who you have reached, who said yes, who replied, and where people drop off. The machine writes the notes and follow-ups; you write every reply.</p>
 
         <OutreachOverview a={a} base="/outreach" />
 

@@ -16,8 +16,8 @@ export default function AutoApprove({ on }: { on: boolean }) {
     <div className={"callout " + (on ? "ok" : "warn")}>
       <div className="calloutnum">{on ? "ON" : "OFF"}</div>
       <div className="grow">
-        <div className="calloutTitle">Auto-approve: {on ? "Claude's posts, comments and messages are approved as they are queued" : "everything waits for your click"}</div>
-        <div className="muted">Every check still runs first (humanizer score, duplicates, limits, no placeholders). Sending connection notes and messages stays manual. Switch it off any time.</div>
+        <div className="calloutTitle">{on ? "The machine approves its own work" : "Everything waits for your OK"}</div>
+        <div className="muted">{on ? "Its posts and messages go out after its safety checks pass: no repeats, no blanks, daily limits kept. Replies to people are always yours to write. Turn this off any time." : "Turn this on and the machine approves its own posts and messages after its safety checks. Replies to people stay yours to write."}</div>
       </div>
       <button className={"btn big " + (on ? "" : "primary")} disabled={busy} onClick={flip}>{on ? "Turn off" : "Turn on"}</button>
     </div>

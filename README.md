@@ -308,6 +308,17 @@ Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is u
   database. The seed refuses to run against anything but a local `pglite:` database.
 - Schema fix: the `prospects` column additions now follow the `CREATE TABLE`.
 
+**Dashboard redesign (plain language, for non-technical users)**
+- New look: navy sidebar with a marked current page, teal accents, light and dark modes, no gradients.
+- New home page "Today": a one-sentence headline of what needs you, a short briefing, a "What needs you" list,
+  "the line" (seven stations from Picked to Meeting with counts), one card per profile with a plain status,
+  "This week", and the Auto-approve switch reworded.
+- New sidebar words: Today, Needs you, Check and approve, Conversations, Results and advice, Connect accounts,
+  Add a profile, Ready to send, What the machine did. Developer pages (Build progress) sit under "Behind the scenes".
+- New `dashboard/lib/today.mjs` (briefing, stations, one-sentence profile status) with a test (23 tests now).
+- Removed `FleetKpis.tsx`, replaced by the Today page.
+- `docs/dashboard-preview.html` shows the earlier layout and is out of date.
+
 **Not verified:** scan, search, verify, send and reply-send have never run on real LinkedIn pages. The Claude
 browser holds one LinkedIn account at a time, so the outreach task works for whoever is signed in.
 
