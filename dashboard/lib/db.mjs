@@ -13,7 +13,14 @@ function statements(sql) {
     .filter((s) => s.split("\n").some((l) => l.trim() && !l.trim().startsWith("--")));
 }
 
+// Several queries can arrive at once on a cold start (a page and its layout). Without this guard each one opened its own
+// database on the same folder, and the second one aborted inside PGlite's initdb. Everyone now waits for one connection.
 async function connect() {
+  if (G.q) return G.q;
+  return (G.connecting ||= open().catch((e) => { G.connecting = null; throw e; }));
+}
+
+async function open() {
   if (G.q) return G.q;
   const url = process.env.DATABASE_URL;
   if (url && !url.startsWith("pglite:")) {
@@ -59,7 +66,7 @@ export async function query(text, params = []) {
   // Local engines migrate lazily. On a hosted database, run `npm run migrate` at deploy time:
   // concurrent cold starts racing CREATE TABLE is not something to leave to chance.
   const local = !process.env.DATABASE_URL || process.env.DATABASE_URL.startsWith("pglite:");
-  if (local && !G.migrated) await migrate();
+  if (local && !G.migrated) await (G.migrating ||= migrate().finally(() => { G.migrating = null; }));
   return q(text, params);
 }
 
