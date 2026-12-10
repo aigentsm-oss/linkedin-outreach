@@ -1,0 +1,85 @@
+"use client";
+import { useState } from "react";
+import { describeItem } from "../../lib/labels";
+import { useAct } from "./act";
+import { Pill, fmtTime } from "./bits";
+
+export type QItem = {
+  entity: string; id: number; slug: string; label: string; body: string; score?: number | null;
+  who?: string; company?: string; url?: string; first_comment?: string | null; slot_at?: string | null;
+};
+
+function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve" | "send" }) {
+  const { run, err, busy } = useAct();
+  const [copied, setCopied] = useState("");
+  const d = describeItem(item);
+  const blank = item.body.includes("{{");
+  const key = { entity: item.entity, id: item.id };
+  const copy = async (text: string, tag: string) => { try { await navigator.clipboard.writeText(text); setCopied(tag); setTimeout(() => setCopied(""), 1500); } catch { setCopied("could not copy"); } };
+  const done = () => {
+    if (item.entity === "post") { const link = window.prompt("Paste the link to the post (you can leave this empty)", ""); if (link === null) return; run("mark_posted", { id: item.id, post_url: link }); }
+    else if (item.entity === "profile_version") run("mark_applied", { id: item.id });
+    else run("mark_sent", key);
+  };
+  const doneLabel = item.entity === "post" ? "I posted it" : item.entity === "profile_version" ? "I changed the profile" : "I sent it";
+  const score = item.score == null ? null : Number(item.score);
+  return (
+    <div className={"card item" + (mode === "approve" ? " pending" : "")}>
+      <div className="itemtop">
+        <div className="grow"><div className="name">{d.title}{d.subtitle ? `: ${d.subtitle}` : ""}</div><div className="sub" suppressHydrationWarning>Written by the machine for {name}{item.slot_at ? ` · goes out ${fmtTime(item.slot_at)}` : ""}</div></div>
+        <Pill tone={mode === "approve" ? "amber" : "green"}>{mode === "approve" ? "Waiting for you" : "Approved"}</Pill>
+      </div>
+      <div className="sub" style={{ margin: "12px 0 6px" }}>What it says</div>
+      <textarea className="field" rows={3} readOnly value={item.body} aria-label="What it says" />
+      {blank && <div className="err">This text still has a blank to fill in, so it cannot be approved yet.</div>}
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
+        <span className="sub">
+          {mode === "approve" ? d.what : "Approved. The machine sends it when it runs, or you can send it yourself."}
+          {score != null ? ` Reads naturally: ${score >= 70 ? "very well" : score >= 60 ? "well" : "needs work"}.` : ""}
+        </span>
+        <div className="toolbar" style={{ margin: 0 }}>
+          {item.url && <a className="btn" href={item.url} target="_blank" rel="noreferrer noopener">Open their profile</a>}
+          {mode === "approve" ? (
+            <>
+              <button className="btn danger" disabled={busy} onClick={() => { const reason = window.prompt("Why not? (you can leave this empty)"); if (reason !== null) run("reject", { ...key, reason }); }}>Do not use</button>
+              <button className="btn primary" disabled={busy || blank} onClick={() => run("approve", key)}>Approve</button>
+            </>
+          ) : (
+            <>
+              <button className="btn" onClick={() => copy(item.body, "text")}>{copied === "text" ? "Copied" : "Copy the text"}</button>
+              {item.first_comment ? <button className="btn" onClick={() => copy(item.first_comment as string, "fc")}>{copied === "fc" ? "Copied" : "Copy the first comment"}</button> : null}
+              <button className="btn primary" disabled={busy} onClick={done}>{doneLabel}</button>
+            </>
+          )}
+        </div>
+      </div>
+      {err && <div className="err">{err}</div>}
+    </div>
+  );
+}
+
+export default function ApprovalList({ pending, ready, names }: { pending: QItem[]; ready: QItem[]; names: Record<string, string> }) {
+  const [view, setView] = useState<"pending" | "ready">("pending");
+  const { run, err, busy } = useAct();
+  const items = view === "pending" ? pending : ready;
+  const okItems = pending.filter((i) => !i.body.includes("{{"));
+  return (
+    <>
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div className="toolbar" style={{ marginBottom: 0 }}>
+          <select className="field" style={{ width: "auto" }} value={view} onChange={(e) => setView(e.target.value as any)} aria-label="Show">
+            <option value="pending">Waiting for you ({pending.length})</option>
+            <option value="ready">Approved, ready to send ({ready.length})</option>
+          </select>
+          <span className="desc" style={{ alignSelf: "center" }}>Read the words and who they are for before you decide.</span>
+          {view === "pending" && okItems.length > 1 && (
+            <button className="btn primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={async () => { if (!window.confirm(`Approve all ${okItems.length} items?`)) return; for (const i of okItems) await run("approve", { entity: i.entity, id: i.id }); }}>Approve all {okItems.length}</button>
+          )}
+        </div>
+        {err && <div className="err">{err}</div>}
+        {items.length === 0 && <div className="empty">{view === "pending" ? "Nothing is waiting for you. New work from the machine shows up here." : "Nothing is waiting to go out."}</div>}
+        {items.map((i) => <Card key={i.entity + i.id} item={i} name={names[i.slug] || i.slug} mode={view === "pending" ? "approve" : "send"} />)}
+      </div>
+    </>
+  );
+}

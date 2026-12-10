@@ -1223,6 +1223,31 @@ export async function adviceInputs(slug) {
   };
 }
 
+// ---------- lists for the People and Conversations pages ----------
+
+/** Everyone who belongs to a profile, newest activity first. */
+export async function peopleList(limit = 500) {
+  return query(
+    `SELECT pr.id, pr.name, pr.role, pr.company, pr.country, pr.industry, pr.source, pr.status, pr.match_status,
+            p.name AS profile, p.slug AS profile_slug,
+            GREATEST(pr.created_at, pr.connected_at, pr.replied_at, pr.meeting_at) AS last_at, pr.meeting_at
+       FROM prospects pr LEFT JOIN profiles p ON p.id = pr.owner_profile_id
+      WHERE pr.owner_profile_id IS NOT NULL
+      ORDER BY last_at DESC NULLS LAST, pr.id DESC LIMIT $1`, [limit]);
+}
+
+/** One row per conversation: people who were asked, said yes, are talking or replied. People who need an answer come first. */
+export async function conversations(limit = 100) {
+  return query(
+    `SELECT pr.id, pr.name, pr.role, pr.company, pr.status, p.name AS profile,
+            (SELECT body FROM drafts d WHERE d.prospect_id = pr.id AND d.sent_at IS NOT NULL ORDER BY d.sent_at DESC LIMIT 1) AS last_out,
+            (SELECT inbound_text FROM replies r WHERE r.prospect_id = pr.id ORDER BY r.id DESC LIMIT 1) AS last_in,
+            (SELECT count(*) FROM replies r WHERE r.prospect_id = pr.id AND r.status IN ('awaiting_human','failed'))::int AS needs_reply
+       FROM prospects pr JOIN profiles p ON p.id = pr.owner_profile_id
+      WHERE pr.status IN ('invited','connected','messaged','replied')
+      ORDER BY needs_reply DESC, pr.id DESC LIMIT $1`, [limit]);
+}
+
 export async function recentPosts() {
   return query(`SELECT q.id, p.name, p.slug, q.theme, q.status, q.slot_at, q.posted_at, q.post_url, left(q.body, 90) AS preview
                   FROM posts q JOIN profiles p ON p.id=q.profile_id

@@ -1,0 +1,35 @@
+"use client";
+import { useState } from "react";
+import { useAct } from "./act";
+
+/** The box where you write your answer. The machine only sends what you save here. */
+export default function Composer({ reply }: { reply: { id: number; body: string | null; status: string; fail_note?: string } | null }) {
+  const { run, err, busy } = useAct();
+  const [text, setText] = useState(reply?.body || "");
+  if (!reply || !["awaiting_human", "ready", "failed"].includes(reply.status)) {
+    return (
+      <div className="composer">
+        <div className="sub">Nothing to answer right now. When this person writes back, you write your answer here and the machine sends it.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="composer">
+      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+        <span className="sub">Your reply (you write it, the machine only sends it)</span>
+        {reply.status === "ready" && <span className="pill blue">Saved, will be sent</span>}
+        {reply.status === "failed" && <span className="pill red">Did not send</span>}
+      </div>
+      {reply.status === "failed" && <div className="err" style={{ marginBottom: 8 }}>{reply.fail_note || "It could not be sent."} Save again to retry.</div>}
+      <textarea className="field" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply..." />
+      {err && <div className="err">{err}</div>}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 9, gap: 8 }}>
+        <span className="sub">Read it once before you save.</span>
+        <span style={{ display: "flex", gap: 8 }}>
+          {reply.status !== "ready" && <button className="btn" disabled={busy} onClick={() => run("reply_dismiss", { id: reply.id })}>No reply needed</button>}
+          <button className="btn primary" disabled={busy || !text.trim()} onClick={() => run("reply_save", { id: reply.id, body: text })}>{reply.status === "ready" ? "Update reply ↗" : "Save reply ↗"}</button>
+        </span>
+      </div>
+    </div>
+  );
+}

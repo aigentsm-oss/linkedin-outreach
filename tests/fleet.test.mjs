@@ -392,6 +392,19 @@ test("today: plain-language briefing, the line, and one sentence per profile", a
   assert.equal(briefing({ totals: { claimed_today: 0, connected: 0, meetings: 0, replies_waiting: 0 }, senders: [], notes: [], waiting: 0 }).headline, "All clear. Nothing needs you today.");
 });
 
+test("people and conversations lists", async () => {
+  const { peopleList, conversations } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]);
+  await load(3, () => "");
+  assert.equal((await peopleList()).length, 0, "unowned people are not listed");
+  const got = (await F("claim", { slug: "a", n: 3 })).claimed;
+  assert.equal((await peopleList()).length, 3);
+  assert.equal((await conversations()).length, 0, "picked people are not conversations yet");
+  await F("record_reply", { prospect_id: got[1].id, inbound: "Tell me more" });
+  const c = await conversations();
+  assert.deepEqual([c.length, c[0].id, c[0].needs_reply, c[0].last_in, c[0].profile], [1, got[1].id, 1, "Tell me more", "A"]);
+});
+
 test("theme_add: owned by one sender only, at most 4", async () => {
   await mkProfile("a", "A", ["lead generation basics"]); await mkProfile("b", "B", ["y"]);
   await reject(U("theme_add", { slug: "b", theme: "Lead Generation Basics" }), /already owned by 'a'/);

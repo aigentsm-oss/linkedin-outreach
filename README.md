@@ -114,26 +114,25 @@ late. Models: Haiku for publishing, Sonnet for drafting and scoring.
 
 ## Dashboard pages
 
-> On the `dev` branch every dashboard screen was removed on 2026-12-10 and a new dashboard is being built. The
-> list below describes the screens that were removed. The API (`/api/fleet`, `/api/ui`, `/api/login`), the
-> database and the tests are unchanged.
+The dashboard was rebuilt on 2026-12-10 (on the `dev` branch) from the owner's reference file: a collapsible
+sidebar with Workspace and Manage groups, a top bar with a notification bell, and plain-language screens.
 
-- **Home:** Auto-approve switch, things waiting, This week metrics (posts live and scheduled, impressions,
-  reactions, comments, average humanizer score, what Claude did in 7 days), profile score over time with the
-  70 line, the Posts list, and each profile's three steps.
-- **Add profile:** LinkedIn link, BNI details (optional) and offer. No passwords are collected. The hourly
-  watcher picks the profile up; the owner signs in to that LinkedIn account once in the Claude browser.
-- **Activity:** everything Claude did on its own. Tasks can add lines with `fleet.py raw record_event`.
-- **Needs your OK, Ready to go out, Profile:** as before.
-- **Home (KPIs):** 11 KPI cards and one funnel per sender, from "picked for outreach" to "meeting set".
-- **Notifications:** replies waiting (with the reply box), failed sends, accepted requests, sign-ins needed,
-  stopped runs and cards waiting for approval. The sidebar shows a count.
-- **Connect accounts:** LinkedIn and BNI status for every sender, and a link to each Strategy card.
-- **Strategy card (`/card/<sender>`):** voice card, what they sell, network, who they want, gap categories and
-  one angle per category. Claude drafts it, you approve it.
-- **Insights and advice:** results by country, industry and source; per sender the next score fixes, post reach
-  advice from their own posts, and theme suggestions.
-- **Build progress:** every phase and item with its state.
+- **Overview** (`/`): greeting, four metric cards, today's progress bars, "Needs you", recent conversations and
+  the status of each profile.
+- **People** (`/people`): everyone the profiles picked, with search, a status filter and a profile switch.
+- **Conversations** (`/inbox`): conversations on the left, the thread on the right, and a box where you write
+  your reply. The machine only sends what you save. Buttons record what happened (said yes, followed, meeting, stop).
+- **Approvals** (`/approvals`): what waits for you (approve or do not use) and what is approved and ready to send.
+- **Follow-ups** (`/followups`): messages that are due next, per profile.
+- **Performance** (`/performance`): rates, a picked-to-meeting funnel, results by industry, country and source,
+  and per profile the next profile fixes, post advice and theme suggestions.
+- **Profiles** (`/profiles`, `/profiles/<slug>`): one card per profile, Add profile, and for each the voice and
+  plan editor, profile strength and recent posts.
+- **Accounts** (`/accounts`): how connecting works, and Connect, Check again or Disconnect for LinkedIn and BNI.
+- **Settings** (`/settings`): the auto-approve switch and the rules that are always on.
+- **Sign in** (`/login`).
+
+The API (`/api/fleet`, `/api/ui`, `/api/login`), the database and the tests are unchanged.
 
 ## Setup
 

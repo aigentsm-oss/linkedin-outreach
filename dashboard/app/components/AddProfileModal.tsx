@@ -1,0 +1,48 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { callUi } from "./act";
+
+/** The "Add profile" button and its form. No passwords are asked for. */
+export default function AddProfileModal() {
+  const router = useRouter();
+  const [show, setShow] = useState(false);
+  const [f, setF] = useState({ name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "" });
+  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
+  async function save() {
+    setBusy(true); setErr("");
+    try { await callUi("onboard_profile", f); setShow(false); router.push("/accounts"); router.refresh(); }
+    catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  }
+  return (
+    <>
+      <button className="btn primary" onClick={() => setShow(true)}>＋ Add profile</button>
+      <div className={"modalbg" + (show ? " show" : "")} role="dialog" aria-modal="true" aria-label="Add a profile">
+        <div className="modal">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>Add a profile</h3><button className="btn" onClick={() => setShow(false)} aria-label="Close">✕</button></div>
+          <p className="desc">Give the LinkedIn link, and the BNI details if this person is a member. No passwords are asked for.</p>
+          <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
+            <div><label className="sub" htmlFor="n">Name, as it shows on LinkedIn</label><input id="n" className="field" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
+            <div><label className="sub" htmlFor="u">Link to the LinkedIn profile</label><input id="u" className="field" placeholder="https://www.linkedin.com/in/your-name" value={f.linkedin_url} onChange={(e) => set("linkedin_url", e.target.value)} /></div>
+            <div><label className="sub" htmlFor="s">What do you sell? One line is enough.</label><input id="s" className="field" value={f.sells} onChange={(e) => set("sells", e.target.value)} /></div>
+            <div><label className="sub" htmlFor="a">Who do you sell to?</label><input id="a" className="field" value={f.audience} onChange={(e) => set("audience", e.target.value)} /></div>
+            <label className="checklist"><input type="checkbox" checked={f.bni_member} onChange={(e) => set("bni_member", e.target.checked)} /> This person is a BNI member</label>
+            {f.bni_member && (
+              <>
+                <div><label className="sub" htmlFor="b">Link to the BNI profile (optional)</label><input id="b" className="field" placeholder="https://..." value={f.bni_url} onChange={(e) => set("bni_url", e.target.value)} /></div>
+                <div><label className="sub" htmlFor="c">BNI chapter</label><input id="c" className="field" value={f.chapter} onChange={(e) => set("chapter", e.target.value)} /></div>
+              </>
+            )}
+          </div>
+          {err && <div className="err">{err}</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 17 }}>
+            <button className="btn" onClick={() => setShow(false)}>Cancel</button>
+            <button className="btn primary" disabled={busy || !f.name.trim() || !f.linkedin_url.trim()} onClick={save}>{busy ? "Saving..." : "Add profile"}</button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
