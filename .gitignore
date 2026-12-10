@@ -19,3 +19,6 @@ dashboard/.dashboard.log*
 .env.*
 !.env.example
 *.pglite/
+
+# local demo (scripts/local-demo.cmd): throwaway database and dev log
+.local-demo-dev.log

@@ -346,6 +346,90 @@ test("replies: the owner writes, only the dashboard door can save text, the work
   assert.equal((await query("SELECT status FROM replies WHERE id=$1", [id2]))[0].status, "dismissed");
 });
 
+test("advice: score gaps, reach from own posts only, theme suggestions skip owned and taken", async () => {
+  const { scoreAdvice, reachAdvice, suggestThemes, THEME_PACK } = await import("../dashboard/lib/advice.mjs");
+  const parts = [{ key: "headline", label: "Headline", max: 12, tip: "t1" }, { key: "featured", label: "Featured", max: 8, tip: "t2" }, { key: "photo", label: "Photo", max: 6, tip: "t3" }, { key: "banner", label: "Banner", max: 6, tip: "t4" }];
+  const a = scoreAdvice({ headline: "12/12", featured: "2/8", photo: "6/6" }, parts, 60);
+  assert.deepEqual(a.gaps.map((g) => [g.key, g.gain, g.checked]), [["featured", 6, true], ["banner", 6, false]]);
+  assert.equal(a.needed, 10);
+  assert.equal(a.unlocked, false);
+  assert.equal(scoreAdvice({}, parts, 82).unlocked, true);
+
+  const post = (type, hook, imp, len = 900) => ({ post_type: type, hook_id: hook, body: "x".repeat(len), metrics: { impressions: imp } });
+  assert.equal(reachAdvice([post("story", 1, 100)]).enough, false);
+  const r = reachAdvice([post("story", 1, 900), post("story", 1, 700), post("teach", 2, 200), post("teach", 2, 300), post("teach", 2, 100)]);
+  assert.equal(r.enough, true);
+  assert.deepEqual(r.repeat.map((x) => [x.dimension, x.value]).slice(0, 2), [["Post type", "story"], ["Hook", "#1"]]);
+
+  const mine = THEME_PACK.slice(0, 2), theirs = [THEME_PACK[2].toUpperCase()];
+  const s = suggestThemes(mine, theirs);
+  assert.ok(!s.includes(THEME_PACK[0]) && !s.includes(THEME_PACK[1]) && !s.includes(THEME_PACK[2]));
+  assert.equal(s.length, 4);
+});
+
+test("theme_add: owned by one sender only, at most 4", async () => {
+  await mkProfile("a", "A", ["lead generation basics"]); await mkProfile("b", "B", ["y"]);
+  await reject(U("theme_add", { slug: "b", theme: "Lead Generation Basics" }), /already owned by 'a'/);
+  await reject(U("theme_add", { slug: "b", theme: "y" }), /3 to 60/);
+  await U("theme_add", { slug: "b", theme: "follow-up sequences" });
+  await reject(U("theme_add", { slug: "b", theme: "follow-up sequences" }), /already owns/);
+  await U("theme_add", { slug: "b", theme: "measuring what works" }); await U("theme_add", { slug: "b", theme: "organic versus paid" });
+  await reject(U("theme_add", { slug: "b", theme: "marketing automation" }), /at most 4/);
+});
+
+test("five senders end to end: nobody shares a prospect, sends are spaced across senders, KPIs add up", async () => {
+  const { kpis, notifications } = await import("../dashboard/lib/fleet.mjs");
+  const voice = "Short sentences. Opens with a number. Never says synergy. Writes like a person explaining to a friend.";
+  const strategy = { sells: "AI automation", network: ["Marketing"], wants: ["Clinics"], gap_categories: ["Healthcare", "Logistics"], angle_map: { Healthcare: "Cuts appointment paperwork", Logistics: "Automates dispatch updates" } };
+  const slugs = ["a", "b", "c", "d", "e"];
+  for (const s of slugs) {
+    await mkProfile(s, s.toUpperCase(), [`theme-${s}`]);
+    await F("card_save", { slug: s, voice, strategy }); await U("card_approve", { slug: s });
+    const rows = [0, 1, 2, 3, 4, 5].flatMap((n) => ["Healthcare", "Logistics"].map((industry) => ({ url: `https://www.linkedin.com/in/e2e-${s}-${industry}-${n}/`, name: `Pat ${s}${industry}${n}`, company: `Co ${s} ${industry} ${n}`, hook: "Posted about operations this week", country: "UK", industry })));
+    await F("find_candidates", { slug: s, rows });
+  }
+  const days = await Promise.all(slugs.map((s) => F("claim_daily", { slug: s })));
+  const ids = days.flatMap((d) => d.claimed.map((p) => p.id));
+  assert.equal(ids.length, 25, "5 senders x 5 people");
+  assert.equal(new Set(ids).size, 25, "no prospect was handed to two senders");
+  assert.deepEqual(Object.values(await overlapCheck()), [0, 0, 0]);
+  for (const [i, s] of slugs.entries()) {
+    const found = await query("SELECT count(*)::int AS n FROM prospects WHERE id = ANY($1::int[]) AND found_for_profile_id=$2", [days[i].claimed.map((p) => p.id), (await query("SELECT id FROM profiles WHERE slug=$1", [s]))[0].id]);
+    assert.equal(found[0].n, 5, `${s} received only people found for ${s}`);
+  }
+
+  const bodies = { Healthcare: "I help clinics cut appointment paperwork. Your post on operations caught my eye.", Logistics: "I help teams with dispatch updates. Your post on operations caught my eye." };
+  let wrong = null;
+  for (const [i, s] of slugs.entries()) {
+    for (const [k, p] of days[i].claimed.entries()) {
+      if (s === "a" && k === 0) { wrong = p; await F("verify_match", { slug: s, prospect_id: p.id, seen_name: "Not The Person", seen_company: p.company }); continue; }
+      assert.equal((await F("verify_match", { slug: s, prospect_id: p.id, seen_name: p.name, seen_company: p.company })).ok, true);
+      const q = await F("queue_draft", { slug: s, prospect_id: p.id, kind: "invite", body: bodies[p.industry], humanizer_score: GOOD });
+      await U("approve", { entity: "draft", id: q.draft_id });
+    }
+  }
+  assert.equal((await query("SELECT status FROM prospects WHERE id=$1", [wrong.id]))[0].status, "stopped");
+
+  for (const s of slugs) await F("assign_send_times", { slug: s, seed: s.charCodeAt(0) });
+  const times = (await query("SELECT send_at FROM drafts WHERE send_at IS NOT NULL")).map((r) => new Date(r.send_at).getTime()).sort((x, y) => x - y);
+  assert.equal(times.length, 24);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 7 * 60000, "two senders sent within 7 minutes of each other");
+
+  const bIds = days[1].claimed.slice(0, 3).map((p) => p.id);
+  for (const id of bIds) await F("record_outreach", { slug: "b", prospect_id: id, event: "invite_sent" });
+  await U("mark_connected", { prospect_id: bIds[0] }); await U("mark_connected", { prospect_id: bIds[1] });
+  await F("record_reply", { prospect_id: bIds[0], inbound: "Interested, tell me more" });
+
+  const k = await kpis();
+  assert.deepEqual([k.totals.senders, k.totals.claimed, k.totals.matched, k.totals.mismatched], [5, 25, 24, 1]);
+  assert.deepEqual([k.totals.invited, k.totals.connected, k.totals.replied, k.totals.replies_waiting], [3, 2, 1, 1]);
+  assert.deepEqual([k.totals.match_rate, k.totals.accept_rate, k.totals.reply_rate], [96, 67, 50]);
+  assert.deepEqual([k.by_country[0].label, k.by_country[0].people], ["UK", 25]);
+  assert.deepEqual(k.by_industry.map((x) => x.label).sort(), ["Healthcare", "Logistics"]);
+  assert.equal(k.senders.find((x) => x.slug === "b").invited, 3);
+  assert.ok((await notifications()).some((n) => n.kind === "reply_waiting"));
+});
+
 test("strategy card: worker drafts, owner edits and approves, every gap category needs an angle, approved card is protected", async () => {
   const { getCard, cleanStrategy } = await import("../dashboard/lib/fleet.mjs");
   await mkProfile("a", "A", ["x"]);

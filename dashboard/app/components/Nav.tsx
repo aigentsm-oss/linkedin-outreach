@@ -18,6 +18,7 @@ export default async function Nav() {
         <Link href="/todo">Ready to go out {ready.length > 0 && <span className="badge calm">{ready.length}</span>}</Link>
         <Link href="/activity">Activity</Link>
         <Link href="/onboard">Add profile</Link>
+        <Link href="/insights">Insights and advice</Link>
         <Link href="/connect">Connect accounts</Link>
         <Link href="/progress">Build progress</Link>
       </nav>

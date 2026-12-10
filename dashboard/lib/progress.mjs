@@ -50,16 +50,19 @@ export const PHASES = [
   {
     id: 6, title: "Marketing, score advice and KPIs",
     items: [
-      { text: "Score advice per sender", state: "todo" },
-      { text: "Post reach advice and digital-marketing theme packs", state: "todo" },
-      { text: "KPI cards and flow view", state: "todo" },
+      { text: "Score advice per sender (next 3 fixes and the points each adds)", state: "tested" },
+      { text: "Post reach advice from each sender's own measured posts", state: "tested" },
+      { text: "Digital-marketing and lead-generation theme packs, one owner per theme", state: "tested" },
+      { text: "KPI cards, per-sender funnels, results by country, industry and source (opened on localhost with demo data)", state: "tested" },
     ],
   },
   {
     id: 7, title: "Test, docs and file layout",
     items: [
-      { text: "All 5 senders tested end to end", state: "todo" },
-      { text: "docs/ and scripts/ folders, files moved", state: "todo" },
+      { text: "All 5 senders tested end to end on the server side (22 tests)", state: "tested" },
+      { text: "docs/ and scripts/ folders, files moved, README updated", state: "tested" },
+      { text: "Local demo with sample data (scripts/local-demo.cmd)", state: "tested" },
+      { text: "First live run on real LinkedIn pages (scan, search, send, reply send)", state: "todo" },
     ],
   },
 ];

@@ -21,6 +21,13 @@ were approved. It never sends invites, messages or connection requests, never co
 posts and never types passwords. Automating LinkedIn is against its User Agreement, so these limits are
 what keeps the accounts safe.
 
+**Multi-sender mode (2026-12-10, on the `dev` branch, not on `main`).** At the owner's request, the
+`li-fleet-outreach` skill may send connection requests and messages for the sender who is signed in, but only
+after the strategy card is approved, the score is at the unlock line, and the person's name and company were
+verified on their real profile. Replies to prospects are always written by the owner in the dashboard; Claude
+only sends what the owner saved. See [docs/architecture.md](docs/architecture.md) and
+[docs/run-guide.md](docs/run-guide.md). This mode has not been run on real LinkedIn pages yet.
+
 ## How it fits together
 
 ```
@@ -102,6 +109,8 @@ late. Models: Haiku for publishing, Sonnet for drafting and scoring.
 | `victor-draft-daily-2100` | 21:00 daily: write and queue the next free day's 2 posts | Sonnet |
 | `victor-rescore-daily-1015`, `-1945` | 10:15 and 19:45 daily: read-only re-score | Sonnet |
 | `fleet-onboarding-watcher` | hourly: set up profiles added on the dashboard | Sonnet |
+| `fleet-connect-watcher` | hourly: verify accounts you pressed Connect on, scan them, draft the strategy card | Sonnet |
+| `fleet-outreach-hourly` | weekdays 09:10 to 17:10: outreach for the signed-in sender, gated on an approved card and score | Sonnet |
 
 ## Dashboard pages
 
@@ -112,6 +121,16 @@ late. Models: Haiku for publishing, Sonnet for drafting and scoring.
   watcher picks the profile up; the owner signs in to that LinkedIn account once in the Claude browser.
 - **Activity:** everything Claude did on its own. Tasks can add lines with `fleet.py raw record_event`.
 - **Needs your OK, Ready to go out, Profile:** as before.
+- **Home (KPIs):** 11 KPI cards and one funnel per sender, from "picked for outreach" to "meeting set".
+- **Notifications:** replies waiting (with the reply box), failed sends, accepted requests, sign-ins needed,
+  stopped runs and cards waiting for approval. The sidebar shows a count.
+- **Connect accounts:** LinkedIn and BNI status for every sender, and a link to each Strategy card.
+- **Strategy card (`/card/<sender>`):** voice card, what they sell, network, who they want, gap categories and
+  one angle per category. Claude drafts it, you approve it.
+- **Insights and advice:** results by country, industry and source; per sender the next score fixes, post reach
+  advice from their own posts, and theme suggestions.
+- **Build progress:** every phase and item with its state.
+- A static preview with sample data is in [docs/dashboard-preview.html](docs/dashboard-preview.html).
 
 ## Setup
 
@@ -195,9 +214,14 @@ all data are untouched.
 
 ## Verification, and what is not verified
 
-- `cd dashboard && npm test` runs 13 tests against an in-process Postgres
+- `cd dashboard && npm test` runs 22 tests against an in-process Postgres
   (PGlite): URL dedupe, ownership, company rule, locks, caps, sequence timing,
-  reply handling, post collision rules, prospect lookup, and the claim lease.
+  reply handling, post collision rules, prospect lookup, the claim lease, connected
+  accounts, strategy cards, search discovery and the match check, the daily 5 and
+  staggered send times, the owner-written reply box, advice, themes, and a five-sender
+  end-to-end run (no shared prospect, sends 7 minutes apart, KPIs add up).
+- The new pages were opened on localhost with demo data (`scripts\local-demo.cmd`). Search, verify and sending
+  have not run against real LinkedIn pages.
 - The full stack was also driven over real HTTP locally: CSV import, both auth
   doors, pages, the humanizer floor, metrics and a reply stopping a sequence.
 - **Run live since 2026-12-08** against Supabase and Vercel for one profile. Parallel claim contention
@@ -214,15 +238,27 @@ all data are untouched.
 
 ```
 skills/li-*/            the eleven core skills (li-human is v2, the rest unchanged)
-skills/li-fleet-*/      the six fleet skills
+skills/li-fleet-*/      the fleet skills (onboard, scan, find, run, outreach, followup, inbox, posts, report)
 fleet/fleet.py          the only client Claude uses (stdlib only)
 db/schema.sql           Postgres schema
 dashboard/              Next.js app for Vercel (API + UI)
 tests/fleet.test.mjs    guard tests
+docs/                   run guide, architecture, automation forecast, dashboard preview (sample data)
+scripts/                start-dashboard.cmd, install-skills.ps1, local-demo.cmd, seed-demo.mjs
 templates/voice.md      core voice template, one filled copy per profile in the database
 ```
 
 ## Changelog
+
+### 2026-12-10 (dev branch)
+
+- Multi-sender build, phases 1 to 7: connected accounts per sender, voice and strategy cards, LinkedIn search
+  discovery with a name and company match check, daily 5 per sender with a category mix, staggered send times,
+  industry-angle first messages, an owner-written reply box with auto-send, notifications, KPI cards and
+  per-sender funnels, advice and theme packs.
+- New skills: `li-fleet-scan`, `li-fleet-find`, `li-fleet-outreach`. `li-fleet-inbox` no longer drafts replies.
+- Files moved: `start-dashboard.cmd` and `fleet/install-skills.ps1` into `scripts/`. New `docs/` folder.
+- Schema fix: the `prospects` column additions now follow the `CREATE TABLE`.
 
 ### 2026-12-08
 

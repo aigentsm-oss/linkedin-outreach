@@ -1087,6 +1087,20 @@ const UI = {
     if (!r.length) throw new FleetError("only a reply that is waiting or failed can be dismissed", 409);
     return { ok: true, status: "dismissed" };
   },
+  // Owner door: take a suggested theme. A theme is owned by one sender only, and a sender owns at most 4.
+  async theme_add(b) {
+    const p = await getProfile(b.slug);
+    const theme = String(b.theme || "").trim();
+    if (theme.length < 3 || theme.length > 60) throw new FleetError("A theme is 3 to 60 characters", 422);
+    const mine = p.themes || [];
+    if (mine.some((t) => t.toLowerCase() === theme.toLowerCase())) throw new FleetError("This sender already owns that theme", 409);
+    if (mine.length >= 4) throw new FleetError("A sender owns at most 4 themes", 422);
+    const clash = await query("SELECT slug FROM profiles WHERE slug<>$1 AND EXISTS (SELECT 1 FROM unnest(themes) t WHERE lower(t)=lower($2))", [p.slug, theme]);
+    if (clash.length) throw new FleetError(`'${theme}' is already owned by '${clash[0].slug}'`, 409);
+    await query("UPDATE profiles SET themes = array_append(themes, $2) WHERE id=$1", [p.id, theme]);
+    await log(p.id, "theme_added", { theme });
+    return { ok: true, themes: [...mine, theme] };
+  },
   async disconnect_account(b) {
     const p = await getProfile(b.slug);
     if (!PROVIDERS.includes(String(b.provider))) throw new FleetError("provider must be linkedin|bni", 422);
@@ -1130,6 +1144,83 @@ export async function uiAction(action, body = {}) {
   const f = UI[action];
   if (!f) throw new FleetError(`unknown action '${action}'`, 404);
   return f(body);
+}
+
+// ---------- KPIs and advice (Phase 6) ----------
+
+const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : null);
+
+/** One row per sender plus totals and breakdowns. Counts come straight from the tables, nothing is estimated. */
+export async function kpis() {
+  const profiles = await query("SELECT id, slug, name, score, outreach_unlock, card_status FROM profiles ORDER BY id");
+  const byPid = (rows) => new Map(rows.map((r) => [r.pid, r]));
+  const pr = byPid(await query(
+    `SELECT owner_profile_id AS pid, count(*)::int AS claimed,
+            count(*) FILTER (WHERE match_status='matched')::int AS matched,
+            count(*) FILTER (WHERE match_status='mismatch')::int AS mismatched,
+            count(*) FILTER (WHERE connected_at IS NOT NULL)::int AS connected,
+            count(*) FILTER (WHERE replied_at IS NOT NULL)::int AS replied,
+            count(*) FILTER (WHERE meeting_at IS NOT NULL)::int AS meetings
+       FROM prospects WHERE owner_profile_id IS NOT NULL GROUP BY 1`));
+  const dr = byPid(await query(
+    `SELECT profile_id AS pid,
+            count(DISTINCT prospect_id) FILTER (WHERE kind='invite' AND sent_at IS NOT NULL)::int AS invited,
+            count(DISTINCT prospect_id) FILTER (WHERE kind='dm1' AND sent_at IS NOT NULL)::int AS messaged
+       FROM drafts GROUP BY 1`));
+  const po = byPid(await query(
+    `SELECT profile_id AS pid,
+            count(*) FILTER (WHERE status IN ('posted','measured') AND posted_at >= now() - interval '7 days')::int AS posts_week,
+            COALESCE(sum(NULLIF(metrics->>'impressions','')::numeric) FILTER (WHERE status IN ('posted','measured') AND posted_at >= now() - interval '7 days'),0)::int AS impressions_week
+       FROM posts GROUP BY 1`));
+  const rp = byPid(await query("SELECT profile_id AS pid, count(*)::int AS n FROM replies WHERE status IN ('awaiting_human','failed') GROUP BY 1"));
+  const ac = byPid(await query("SELECT profile_id AS pid, count(*)::int AS n FROM connected_accounts WHERE status='connected' GROUP BY 1"));
+  const cl = byPid(await query("SELECT profile_id AS pid, COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE kind='claim' AND at >= date_trunc('day', now()) GROUP BY 1"));
+
+  const senders = profiles.map((p) => {
+    const a = pr.get(p.id) || {}, d = dr.get(p.id) || {}, w = po.get(p.id) || {};
+    const s = {
+      slug: p.slug, name: p.name, score: p.score, unlock: p.outreach_unlock, card_status: p.card_status,
+      accounts_connected: ac.get(p.id)?.n || 0, claimed_today: cl.get(p.id)?.n || 0,
+      claimed: a.claimed || 0, matched: a.matched || 0, mismatched: a.mismatched || 0,
+      invited: d.invited || 0, connected: a.connected || 0, messaged: d.messaged || 0,
+      replied: a.replied || 0, meetings: a.meetings || 0, replies_waiting: rp.get(p.id)?.n || 0,
+      posts_week: w.posts_week || 0, impressions_week: w.impressions_week || 0,
+    };
+    s.match_rate = pct(s.matched, s.matched + s.mismatched);
+    s.accept_rate = pct(s.connected, s.invited);
+    s.reply_rate = pct(s.replied, s.connected);
+    return s;
+  });
+
+  const sum = (k) => senders.reduce((x, s) => x + (s[k] || 0), 0);
+  const totals = Object.fromEntries(["accounts_connected", "claimed_today", "claimed", "matched", "mismatched", "invited", "connected", "messaged", "replied", "meetings", "replies_waiting", "posts_week", "impressions_week"].map((k) => [k, sum(k)]));
+  totals.senders = senders.length;
+  totals.unlocked = senders.filter((s) => s.score != null && s.score >= s.unlock).length;
+  totals.match_rate = pct(totals.matched, totals.matched + totals.mismatched);
+  totals.accept_rate = pct(totals.connected, totals.invited);
+  totals.reply_rate = pct(totals.replied, totals.connected);
+
+  const group = (col) => query(
+    `SELECT COALESCE(NULLIF(${col},''),'unknown') AS label, count(*)::int AS people,
+            count(*) FILTER (WHERE connected_at IS NOT NULL)::int AS connected,
+            count(*) FILTER (WHERE replied_at IS NOT NULL)::int AS replied,
+            count(*) FILTER (WHERE meeting_at IS NOT NULL)::int AS meetings
+       FROM prospects WHERE owner_profile_id IS NOT NULL GROUP BY 1 ORDER BY people DESC, label LIMIT 12`);
+  return { senders, totals, by_country: await group("country"), by_industry: await group("industry"), by_source: await group("source") };
+}
+
+/** Raw inputs for one sender's advice. The pure functions in advice.mjs turn them into text. */
+export async function adviceInputs(slug) {
+  const p = await getProfile(slug);
+  const audit = await query("SELECT score, breakdown FROM profile_audits WHERE profile_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1", [p.id]);
+  const posts = await query("SELECT post_type, hook_id, body, metrics FROM posts WHERE profile_id=$1 AND status='measured'", [p.id]);
+  const others = await query("SELECT themes FROM profiles WHERE id<>$1", [p.id]);
+  return {
+    profile: { slug: p.slug, name: p.name, score: p.score, outreach_unlock: p.outreach_unlock, themes: p.themes || [] },
+    breakdown: audit[0]?.breakdown || {},
+    posts,
+    taken: others.flatMap((o) => o.themes || []),
+  };
 }
 
 export async function recentPosts() {

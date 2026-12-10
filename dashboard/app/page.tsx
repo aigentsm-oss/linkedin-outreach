@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSession } from "../lib/guard";
-import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary, statsHistory, outreachAnalytics } from "../lib/fleet.mjs";
+import { overview, overlapCheck, pendingQueue, toDoQueue, autoApproveOn, recentPosts, metricsSummary, statsHistory, outreachAnalytics, kpis } from "../lib/fleet.mjs";
+import { FleetKpis, SenderFlows } from "./components/FleetKpis";
 import OutreachOverview from "./components/OutreachOverview";
 import AutoApprove from "./components/AutoApprove";
 import Spark from "./components/Spark";
@@ -22,7 +23,7 @@ function nextStep(r: any): string {
 
 export default async function Home({ searchParams }: { searchParams: { days?: string } }) {
   requireSession();
-  const [rows, waiting, ready, overlap, auto, posts, m, reach, oa]: [any[], any[], any[], any, boolean, any[], any, any[], any] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary(), statsHistory(), outreachAnalytics(Number(searchParams.days) || 14)]);
+  const [rows, waiting, ready, overlap, auto, posts, m, reach, oa, fk]: [any[], any[], any[], any, boolean, any[], any, any[], any, any] = await Promise.all([overview(), pendingQueue(), toDoQueue(), overlapCheck(), autoApproveOn(), recentPosts(), metricsSummary(), statsHistory(), outreachAnalytics(Number(searchParams.days) || 14), kpis()]);
   const clean = Object.values(overlap).every((v) => v === 0);
 
   return (
@@ -31,6 +32,10 @@ export default async function Home({ searchParams }: { searchParams: { days?: st
       <main>
         <h1>Welcome back</h1>
         <p className="lead">Claude writes and prepares everything. You only approve. Here is where each LinkedIn profile stands.</p>
+
+        <FleetKpis k={fk} />
+        <h2>Every sender, from sign-up to meeting</h2>
+        <SenderFlows k={fk} />
 
         <AutoApprove on={auto} />
         {waiting.length > 0 ? (

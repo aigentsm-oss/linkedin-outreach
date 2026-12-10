@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Control: dashboard preview (sample data)</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --ink:#1b1f24; --muted:#667085; --line:#e3e6ea; --accent:#2563eb; --ok:#15803d; --ok-soft:#e7f6ec; --warn:#b45309; --warn-soft:#fdf2e0; --bad:#b42318; --bad-soft:#fdecea; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151a; --panel:#1b2027; --ink:#eceff3; --muted:#9aa4b2; --line:#2d343d; --ok-soft:#14301e; --warn-soft:#3a2a0e; --bad-soft:#3a1714; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); display:flex; min-height:100vh; }
+  .banner { position:fixed; top:0; left:0; right:0; z-index:9; background:var(--warn-soft); color:var(--warn); text-align:center; padding:6px 12px; font-size:13px; border-bottom:1px solid var(--line); }
+  aside { width:250px; background:var(--panel); border-right:1px solid var(--line); padding:44px 12px 16px; position:sticky; top:0; height:100vh; overflow:auto; flex-shrink:0; }
+  .brand { display:block; font-size:18px; font-weight:700; padding:6px 12px 14px; }
+  aside a { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; border-radius:8px; color:var(--ink); text-decoration:none; cursor:pointer; }
+  aside a:hover { background:var(--bg); }
+  aside a.on { background:var(--accent); color:#fff; }
+  .sidehead { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); padding:16px 12px 6px; }
+  .badge { background:var(--warn); color:#fff; border-radius:999px; font-size:12px; padding:0 8px; }
+  main { flex:1; padding:52px 28px 40px; max-width:1100px; }
+  h1 { margin:0 0 4px; font-size:26px; } h2 { margin:26px 0 10px; font-size:18px; } h3 { margin:14px 0 4px; font-size:15px; }
+  .lead, .muted { color:var(--muted); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:14px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin:14px 0; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .kpilabel { font-size:13px; color:var(--muted); } .kpivalue { font-size:28px; font-weight:700; line-height:1.2; } .kpisub { font-size:13px; color:var(--muted); min-height:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:14px; }
+  .fstep { margin:8px 0; } .fhead { display:flex; justify-content:space-between; font-size:13px; } .ftrack { height:8px; background:var(--line); border-radius:99px; overflow:hidden; margin-top:3px; } .ftrack i { display:block; height:100%; background:var(--accent); }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; border:1px solid var(--line); color:var(--muted); }
+  .pill.ok { color:var(--ok); background:var(--ok-soft); border-color:transparent; } .pill.warn { color:var(--warn); background:var(--warn-soft); border-color:transparent; } .pill.bad { color:var(--bad); background:var(--bad-soft); border-color:transparent; }
+  .row { display:flex; gap:10px; align-items:center; } .grow { flex:1; }
+  .btn { font:inherit; font-weight:600; padding:8px 16px; border-radius:10px; border:1px solid var(--line); background:var(--panel); color:var(--ink); cursor:pointer; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .bubble { background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:8px 0; }
+  textarea { width:100%; min-height:90px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:var(--panel); color:var(--ink); margin:6px 0 10px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); font-size:14px; } th { color:var(--muted); font-weight:600; }
+  .bar { height:10px; background:var(--line); border-radius:99px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--accent); } .bar i.ok { background:var(--ok); }
+  section { display:none; } section.on { display:block; }
+  label { font-weight:600; display:block; margin-top:8px; } input[type=text] { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:var(--panel); color:var(--ink); }
+  .chip { display:inline-block; padding:4px 12px; border-radius:999px; border:1px solid var(--line); background:var(--panel); font-size:14px; margin:2px 4px 2px 0; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="banner">Preview with sample data. Numbers are invented to show the layout. The real dashboard reads your database.</div>
+
+<aside>
+  <span class="brand">Fleet Control</span>
+  <a data-p="home" class="on">Dashboard</a>
+  <a data-p="notif">Notifications <span class="badge">3</span></a>
+  <a data-p="outreach">Outreach inbox</a>
+  <a data-p="approvals">Needs your OK <span class="badge">4</span></a>
+  <a data-p="activity">Activity</a>
+  <a data-p="onboard">Add profile</a>
+  <a data-p="insights">Insights and advice</a>
+  <a data-p="connect">Connect accounts</a>
+  <a data-p="progress">Build progress</a>
+  <div class="sidehead">Senders</div>
+  <a>Subhajit</a><a>Hritik</a><a>Koushik</a><a>Vikram</a><a>Sales executive</a>
+</aside>
+
+<main>
+<section id="home" class="on">
+  <h1>Welcome back</h1>
+  <p class="lead">Claude does the work. You approve, write your replies, and watch these numbers.</p>
+  <div class="kpis">
+    <div class="kpi"><div class="kpilabel">Senders ready</div><div class="kpivalue">4 of 5</div><div class="kpisub">score at the unlock line</div></div>
+    <div class="kpi"><div class="kpilabel">Accounts connected</div><div class="kpivalue">9</div><div class="kpisub">LinkedIn and BNI</div></div>
+    <div class="kpi"><div class="kpilabel">Picked today</div><div class="kpivalue">20</div><div class="kpisub">of 25 (5 per sender)</div></div>
+    <div class="kpi"><div class="kpilabel">Name match rate</div><div class="kpivalue">94%</div><div class="kpisub">3 wrong people stopped</div></div>
+    <div class="kpi"><div class="kpilabel">Requests sent</div><div class="kpivalue">48</div></div>
+    <div class="kpi"><div class="kpilabel">Acceptance rate</div><div class="kpivalue">38%</div><div class="kpisub">18 accepted</div></div>
+    <div class="kpi"><div class="kpilabel">Reply rate</div><div class="kpivalue">28%</div><div class="kpisub">5 replied</div></div>
+    <div class="kpi"><div class="kpilabel">Replies waiting for you</div><div class="kpivalue">2</div><div class="kpisub">see Notifications</div></div>
+    <div class="kpi"><div class="kpilabel">Meetings</div><div class="kpivalue">2</div></div>
+    <div class="kpi"><div class="kpilabel">Posts live this week</div><div class="kpivalue">17</div></div>
+    <div class="kpi"><div class="kpilabel">Impressions this week</div><div class="kpivalue">8,420</div></div>
+  </div>
+  <h2>Every sender, from sign-up to meeting</h2>
+  <div class="grid" id="flows"></div>
+</section>
+
+<section id="notif">
+  <h1>Notifications</h1>
+  <p class="lead">Everything that needs you, newest first. Replies you write here are sent by Claude at its next run.</p>
+  <div class="card"><div class="row"><span class="pill warn">Reply waiting</span><span class="grow">Dr. Meera Nair replied to Subhajit. Your answer is waiting.</span><span class="muted">10:42</span><button class="btn">Open</button></div></div>
+  <div class="card">
+    <b>Dr. Meera Nair replied</b> <span class="muted">10:42</span>
+    <div class="bubble">This sounds useful for our clinic's appointment reminders. Could you tell me more about how it works?</div>
+    <label>Your reply <span class="muted">(you write it, Claude only sends it)</span></label>
+    <textarea placeholder="Write your answer here"></textarea>
+    <div class="row"><button class="btn primary">Save and send</button><button class="btn">No reply needed</button></div>
+  </div>
+  <div class="card"><div class="row"><span class="pill ok">Accepted</span><span class="grow">Arjun Rao accepted Hritik's request.</span><span class="muted">09:58</span><button class="btn">Open</button></div></div>
+  <div class="card"><div class="row"><span class="pill bad">Sign in needed</span><span class="grow">Vikram: sign in to LinkedIn in the Claude browser.</span><span class="muted">09:10</span><button class="btn">Open</button></div></div>
+  <div class="card"><div class="row"><span class="pill warn">Approve card</span><span class="grow">Koushik's strategy card is a draft. Approve it to start outreach.</span><span class="muted">Yesterday</span><button class="btn">Open</button></div></div>
+</section>
+
+<section id="connect">
+  <h1>Connect accounts</h1>
+  <p class="lead">4 of 5 senders connected. Press Connect: Claude checks, in the browser where you are already signed in, that it is the right account. No passwords are asked for or stored.</p>
+  <div class="grid">
+    <div class="card"><b style="font-size:18px">Subhajit</b><div class="muted">Score 78 · outreach unlocked</div><p>Strategy card <span class="pill ok">approved</span></p><div class="row"><b class="grow">LinkedIn</b><span class="pill ok">Connected</span></div><div class="row" style="margin-top:8px"><b class="grow">BNI</b><span class="pill ok">Connected</span></div></div>
+    <div class="card"><b style="font-size:18px">Hritik</b><div class="muted">Score 74 · outreach unlocked</div><p>Strategy card <span class="pill ok">approved</span></p><div class="row"><b class="grow">LinkedIn</b><span class="pill ok">Connected</span></div><div class="row" style="margin-top:8px"><b class="grow">BNI</b><span class="pill ok">Connected</span></div></div>
+    <div class="card"><b style="font-size:18px">Koushik</b><div class="muted">Score 71 · outreach unlocked</div><p>Strategy card <span class="pill">draft</span></p><div class="row"><b class="grow">LinkedIn</b><span class="pill ok">Connected</span></div><div class="row" style="margin-top:8px"><b class="grow">BNI</b><span class="pill">Waiting for Claude to check</span></div></div>
+    <div class="card"><b style="font-size:18px">Vikram</b><div class="muted">Score 66 · outreach locked</div><p>Strategy card <span class="pill">none yet</span></p><div class="row"><b class="grow">LinkedIn</b><span class="pill bad">Sign in needed</span></div><div class="row" style="margin-top:8px"><b class="grow">BNI</b><span class="pill">Not connected</span></div></div>
+    <div class="card"><b style="font-size:18px">Sales executive</b><div class="muted">Score 80 · outreach unlocked</div><p>Strategy card <span class="pill ok">approved</span></p><div class="row"><b class="grow">LinkedIn</b><span class="pill ok">Connected</span></div><div class="row" style="margin-top:8px"><b class="grow">BNI</b><span class="pill ok">Connected</span></div></div>
+  </div>
+  <h2>Strategy card (Subhajit)</h2>
+  <div class="card">
+    <label>Voice card</label><textarea>Short sentences. Opens with a number. Explains like to a friend. Never says synergy or leverage.</textarea>
+    <label>What they sell</label><input type="text" value="AI automation for small teams">
+    <label>Industries already in their network</label><input type="text" value="Marketing, Finance, Retail">
+    <label>Gap categories to reach next</label><input type="text" value="Healthcare, Logistics, Education">
+    <label>Angle for Healthcare</label><input type="text" value="Cuts appointment paperwork and no-shows">
+    <label>Angle for Logistics</label><input type="text" value="Automates dispatch updates">
+    <div class="row" style="margin-top:12px"><button class="btn">Save draft</button><button class="btn primary">Approve card</button></div>
+  </div>
+</section>
+
+<section id="insights">
+  <h1>Insights and advice</h1>
+  <p class="lead">Where results come from, and what each sender should do next. Senders are never compared on reach.</p>
+  <h2>Where results come from</h2>
+  <div class="grid">
+    <div class="card"><b>By country</b><table><tr><th>Country</th><th>People</th><th>Accepted</th><th>Replied</th></tr><tr><td>UK</td><td>31</td><td>12</td><td>3</td></tr><tr><td>India</td><td>22</td><td>9</td><td>2</td></tr><tr><td>UAE</td><td>11</td><td>3</td><td>0</td></tr></table></div>
+    <div class="card"><b>By industry</b><table><tr><th>Industry</th><th>People</th><th>Accepted</th><th>Replied</th></tr><tr><td>Healthcare</td><td>28</td><td>11</td><td>3</td></tr><tr><td>Logistics</td><td>24</td><td>7</td><td>1</td></tr><tr><td>Education</td><td>12</td><td>6</td><td>1</td></tr></table></div>
+    <div class="card"><b>By source</b><table><tr><th>Source</th><th>People</th><th>Accepted</th><th>Replied</th></tr><tr><td>linkedin_search</td><td>52</td><td>18</td><td>4</td></tr><tr><td>BNI</td><td>12</td><td>6</td><td>1</td></tr></table></div>
+  </div>
+  <h2>Advice for each sender</h2>
+  <div class="card">
+    <b style="font-size:18px">Vikram</b>
+    <h3>Profile score</h3><p>4 more points unlock outreach. Fixing these 3 can add up to 17.</p>
+    <ol><li><b>Featured section</b> (up to +8): add 3 items: your best post, a proof or demo, and a way to contact you.</li><li><b>Recommendations</b> (up to +5): ask two past clients for one line each.</li><li><b>Headline</b> (up to +4): say who you help and add one proof number.</li></ol>
+    <h3>Post reach</h3><p>Repeat what worked for this profile: post type story (820 impressions on average, 3 posts); length 1,000 to 1,199 characters (690 on average, 4 posts).</p>
+    <h3>Themes for digital marketing and lead generation</h3><p class="muted">Owned now: lead generation basics. A theme belongs to one sender only.</p>
+    <span class="chip">+ outreach that gets replies</span><span class="chip">+ follow-up sequences</span><span class="chip">+ measuring what works</span>
+  </div>
+</section>
+
+<section id="progress">
+  <h1>Build progress</h1>
+  <p class="lead">Phases 1 to 5 tested on the server side. Phases 6 and 7 in progress. Deadline 2026-12-17.</p>
+  <div id="phases"></div>
+</section>
+
+<section id="outreach"><h1>Outreach inbox</h1><p class="lead">The existing inbox page stays as it is: who is waiting, threads, account health.</p></section>
+<section id="approvals"><h1>Needs your OK</h1><p class="lead">The existing approvals page stays as it is: posts and profile rewrites waiting for you.</p></section>
+<section id="activity"><h1>Activity</h1><p class="lead">The existing activity page stays as it is: everything Claude did on its own.</p></section>
+<section id="onboard"><h1>Add profile</h1><p class="lead">The existing form stays as it is: LinkedIn link, BNI details, what they sell. More than 5 senders is one form each.</p></section>
+</main>
+
+<script>
+  const senders = [
+    ["Subhajit", [5,5,4,2,2,1,0]], ["Hritik", [5,5,5,3,2,1,1]], ["Koushik", [5,4,4,2,1,0,0]],
+    ["Vikram", [0,0,0,0,0,0,0]], ["Sales executive", [5,5,5,3,2,1,1]]
+  ];
+  const labels = ["Picked for outreach","Name and company verified","Connection request sent","Accepted","First message sent","Replied","Meeting set"];
+  document.getElementById("flows").innerHTML = senders.map(([n, v]) => {
+    const top = Math.max(...v, 1);
+    return '<div class="card"><b>' + n + '</b><div class="muted" style="margin:4px 0 8px">' + (n === "Vikram" ? "Outreach locked until score 70" : "Today's batch") + '</div>' +
+      v.map((x, i) => '<div class="fstep"><div class="fhead"><b>' + labels[i] + '</b><span><b>' + x + '</b></span></div><div class="ftrack"><i style="width:' + Math.max(2, x / top * 100) + '%"></i></div></div>').join("") + '</div>';
+  }).join("");
+  const phases = [["Phase 1: Multi-sender base",100],["Phase 2: Voice and strategy card",90],["Phase 3: LinkedIn search discovery",90],["Phase 4: Daily 5 and domain-aware messages",90],["Phase 5: Reply box and notifications",90],["Phase 6: KPIs, advice, themes",90],["Phase 7: Test, docs, file layout",60]];
+  document.getElementById("phases").innerHTML = phases.map(([t, p]) => '<div class="card"><div class="row"><b class="grow">' + t + '</b><span class="muted">' + p + '%</span></div><div class="bar" style="margin-top:8px"><i class="' + (p >= 90 ? "ok" : "") + '" style="width:' + p + '%"></i></div></div>').join("");
+  document.querySelectorAll("aside a[data-p]").forEach((a) => a.addEventListener("click", () => {
+    document.querySelectorAll("aside a").forEach((x) => x.classList.remove("on")); a.classList.add("on");
+    document.querySelectorAll("section").forEach((s) => s.classList.remove("on"));
+    document.getElementById(a.dataset.p).classList.add("on"); window.scrollTo(0, 0);
+  }));
+</script>
+</body>
+</html>

@@ -1,8 +1,8 @@
-# Installs the six li-fleet-* skills into your Claude skills folder, with absolute paths to THIS repo.
+# Installs the li-fleet-* skills into your Claude skills folder, with absolute paths to THIS repo.
 # Safe to re-run (it overwrites only the li-fleet-* folders). It never touches your core li-* skills.
 #
-#   powershell -ExecutionPolicy Bypass -File fleet\install-skills.ps1
-#   powershell -ExecutionPolicy Bypass -File fleet\install-skills.ps1 -Target C:\some\other\skills
+#   powershell -ExecutionPolicy Bypass -File scripts\install-skills.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\install-skills.ps1 -Target C:\some\other\skills
 param([string]$Target = (Join-Path $env:USERPROFILE ".claude\skills"))
 
 $ErrorActionPreference = "Stop"
