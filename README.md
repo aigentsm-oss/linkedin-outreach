@@ -130,7 +130,6 @@ late. Models: Haiku for publishing, Sonnet for drafting and scoring.
 - **Insights and advice:** results by country, industry and source; per sender the next score fixes, post reach
   advice from their own posts, and theme suggestions.
 - **Build progress:** every phase and item with its state.
-- A static preview with sample data is in [docs/dashboard-preview.html](docs/dashboard-preview.html).
 
 ## Setup
 
@@ -243,7 +242,7 @@ fleet/fleet.py          the only client Claude uses (stdlib only)
 db/schema.sql           Postgres schema
 dashboard/              Next.js app for Vercel (API + UI)
 tests/fleet.test.mjs    guard tests
-docs/                   run guide, architecture, automation forecast, dashboard preview (sample data)
+docs/                   run guide, architecture, automation forecast
 scripts/                start-dashboard.cmd, install-skills.ps1, local-demo.cmd, seed-demo.mjs
 templates/voice.md      core voice template, one filled copy per profile in the database
 ```
@@ -302,7 +301,7 @@ Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is u
 
 **Phase 7: tests, docs, layout**
 - Tests grew from 14 to 22, including a five-sender end-to-end run.
-- New `docs/` (run guide, architecture, automation forecast, dashboard preview with sample data).
+- New `docs/` (run guide, architecture, automation forecast).
 - `start-dashboard.cmd` and `fleet/install-skills.ps1` moved into `scripts/`. New `scripts/local-demo.cmd` and
   `scripts/seed-demo.mjs` run the dashboard on `http://127.0.0.1:3100` with sample data in a throwaway local
   database. The seed refuses to run against anything but a local `pglite:` database.
@@ -317,7 +316,7 @@ Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is u
   Add a profile, Ready to send, What the machine did. Developer pages (Build progress) sit under "Behind the scenes".
 - New `dashboard/lib/today.mjs` (briefing, stations, one-sentence profile status) with a test (23 tests now).
 - Removed `FleetKpis.tsx`, replaced by the Today page.
-- `docs/dashboard-preview.html` shows the earlier layout and is out of date.
+- Removed the old static preview page `docs/dashboard-preview.html` and the local demo data.
 
 **Not verified:** scan, search, verify, send and reply-send have never run on real LinkedIn pages. The Claude
 browser holds one LinkedIn account at a time, so the outreach task works for whoever is signed in.
