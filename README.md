@@ -252,13 +252,64 @@ templates/voice.md      core voice template, one filled copy per profile in the 
 
 ### 2026-12-10 (dev branch)
 
-- Multi-sender build, phases 1 to 7: connected accounts per sender, voice and strategy cards, LinkedIn search
-  discovery with a name and company match check, daily 5 per sender with a category mix, staggered send times,
-  industry-angle first messages, an owner-written reply box with auto-send, notifications, KPI cards and
-  per-sender funnels, advice and theme packs.
-- New skills: `li-fleet-scan`, `li-fleet-find`, `li-fleet-outreach`. `li-fleet-inbox` no longer drafts replies.
-- Files moved: `start-dashboard.cmd` and `fleet/install-skills.ps1` into `scripts/`. New `docs/` folder.
+Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is untouched. 22 tests pass.
+
+**Phase 1: connected accounts**
+- New table `connected_accounts`: LinkedIn and BNI status per sender (not connected, pending, connected, sign-in
+  needed). No passwords are stored.
+- New page Connect accounts (`/connect`): one card per sender, Connect, Check again and Disconnect.
+- Worker action `account_status` reports what it saw in the owner's signed-in browser.
+- New page Build progress (`/progress`), fed by `dashboard/lib/progress.mjs`.
+
+**Phase 2: voice card and strategy card**
+- `profiles.strategy` and `profiles.card_status` (none, draft, approved). The card holds what the sender sells,
+  their network, who they want, gap categories and one angle per category.
+- The worker saves a draft (`card_save`); only the owner approves it. An approved card cannot be overwritten by
+  the worker. Any owner edit sends it back to draft.
+- New page Strategy card (`/card/<sender>`) to edit and approve.
+- New skill `li-fleet-scan` and task `fleet-connect-watcher`: verify the account, read the sender's own pages,
+  draft the card.
+
+**Phase 3: search discovery and the match check**
+- New skill `li-fleet-find`: searches LinkedIn from the approved card, in any country. `find_candidates` keeps only
+  people with a real hook and an on-strategy industry, at most 25 profiles read per sender per day.
+- `prospects` gained `country`, `industry`, `match_status`, `match_note` and `found_for_profile_id`. A person
+  found for one sender is never handed to another.
+- `verify_match` compares the name and company seen on the real profile with what is held. A mismatch stops that
+  person for good. Follow and connection request are refused until the match is verified.
+
+**Phase 4: daily 5, staggered sends, industry angle**
+- `claim_daily`: 5 people per sender per day, spread over the card's gap categories.
+- The invite note and first message must carry the industry angle from the card (`drafts.angle_category`).
+- `assign_send_times` and `due_to_send`: a random time in the person's local 09:30 to 17:30, at least 7 minutes
+  from every other draft of any sender (`drafts.send_at`).
+- New skill `li-fleet-outreach` and task `fleet-outreach-hourly` (weekdays). It acts only for the signed-in sender,
+  after the card is approved and the score is at the unlock line.
+
+**Phase 5: replies and notifications**
+- New table `replies`. When a prospect replies, a reply box opens on the lead page and on Notifications.
+- Only the signed-in dashboard can save reply text. The worker sends each saved reply once, to that person only
+  (`due_replies`, `reply_sent`, `reply_failed`); a failed send comes back to the owner.
+- New page Notifications (`/notifications`) and a count in the sidebar: replies waiting, failed sends, accepted
+  requests, sign-ins needed, stopped runs, cards waiting.
+- `li-fleet-inbox` no longer drafts replies. `fleet.py reply` gained `--text`.
+
+**Phase 6: KPIs, advice, themes**
+- Home page: 11 KPI cards and one funnel per sender, from picked for outreach to meeting set (`kpis()`).
+- New page Insights and advice (`/insights`): results by country, industry and source; per sender the next score
+  fixes, post reach advice from their own posts only, and theme suggestions for digital marketing and lead
+  generation. A theme belongs to one sender and a sender owns at most 4 (`theme_add`).
+
+**Phase 7: tests, docs, layout**
+- Tests grew from 14 to 22, including a five-sender end-to-end run.
+- New `docs/` (run guide, architecture, automation forecast, dashboard preview with sample data).
+- `start-dashboard.cmd` and `fleet/install-skills.ps1` moved into `scripts/`. New `scripts/local-demo.cmd` and
+  `scripts/seed-demo.mjs` run the dashboard on `http://127.0.0.1:3100` with sample data in a throwaway local
+  database. The seed refuses to run against anything but a local `pglite:` database.
 - Schema fix: the `prospects` column additions now follow the `CREATE TABLE`.
+
+**Not verified:** scan, search, verify, send and reply-send have never run on real LinkedIn pages. The Claude
+browser holds one LinkedIn account at a time, so the outreach task works for whoever is signed in.
 
 ### 2026-12-08
 
