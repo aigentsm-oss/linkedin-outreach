@@ -4,7 +4,7 @@ import { overlapCheck, pendingQueue, autoApproveOn, metricsSummary, kpis, notifi
 import { briefing, stations, senderStatus } from "../lib/today.mjs";
 import AutoApprove from "./components/AutoApprove";
 import Nav from "./components/Nav";
-import { Stat } from "./components/ui";
+import { Stat } from "./components/bits";
 
 export const dynamic = "force-dynamic";
 

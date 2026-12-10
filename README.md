@@ -315,8 +315,13 @@ Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is u
 - New sidebar words: Today, Needs you, Check and approve, Conversations, Results and advice, Connect accounts,
   Add a profile, Ready to send, What the machine did. Developer pages (Build progress) sit under "Behind the scenes".
 - New `dashboard/lib/today.mjs` (briefing, stations, one-sentence profile status) with a test (23 tests now).
-- Removed `FleetKpis.tsx`, replaced by the Today page.
-- Removed the old static preview page `docs/dashboard-preview.html` and the local demo data.
+- Every old screen was rebuilt from scratch in the new design, with the same actions underneath: Check and approve,
+  Ready to send, Conversations (people grouped by how far each conversation has got), a person page with a progress
+  line and the reply box, the profile page (strength, next fixes, people, posts), What the machine did, Add a
+  profile, and the sign-in page.
+- Removed the old components (`Item`, `OutreachActions`, `OutreachOverview`, `OutreachCharts`, `Spark`,
+  `OnboardForm`, `ui`, `FleetKpis`) and the old static preview page `docs/dashboard-preview.html`.
+- New small components: `ReviewCard`, `SendCard`, `PersonActions`, `AddProfileForm`, `bits`, `act`, `SideNav`.
 
 **Not verified:** scan, search, verify, send and reply-send have never run on real LinkedIn pages. The Claude
 browser holds one LinkedIn account at a time, so the outreach task works for whoever is signed in.
