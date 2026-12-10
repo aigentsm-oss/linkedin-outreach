@@ -190,6 +190,7 @@ async function claim(b) {
      WHERE id IN (
        SELECT x.id FROM prospects x
        WHERE x.status='new' AND x.owner_profile_id IS NULL
+         AND (x.found_for_profile_id IS NULL OR x.found_for_profile_id=$1)
          AND NOT EXISTS (SELECT 1 FROM company_owners c WHERE c.company_norm<>'' AND c.company_norm=x.company_norm AND c.profile_id<>$1)
        ORDER BY x.id LIMIT $2 FOR UPDATE SKIP LOCKED)
      RETURNING id, url, name, company, company_norm, role, hook, extra`,
@@ -536,6 +537,9 @@ async function recordOutreach(b) {
   if (!pr.length) throw new FleetError("prospect not found", 404);
   if (pr[0].owner_profile_id !== p.id) throw new FleetError("prospect belongs to another profile (or is unclaimed)", 409);
   const ev = String(b.event || "");
+  // No follow or connection request until the real profile was checked against the name and company we hold.
+  if ((ev === "followed" || ev === "invite_sent") && pr[0].match_status !== "matched")
+    throw new FleetError("verify the match first: run verify_match with the name and company seen on the real profile", 409);
   if (ev === "followed") {
     await query("UPDATE prospects SET followed_at=COALESCE(followed_at, now()) WHERE id=$1", [id]);
   } else if (["invite_sent", "dm1_sent", "fu1_sent", "fu2_sent"].includes(ev)) {
@@ -555,7 +559,172 @@ async function recordOutreach(b) {
   return { ok: true, event: ev };
 }
 
+const PROVIDERS = ["linkedin", "bni"];
+const ACCOUNT_STATUS = ["not_connected", "pending", "connected", "needs_signin"];
+
+/** The worker reports what it saw in the owner's signed-in browser. It never receives or stores a password. */
+async function accountStatus(b) {
+  const p = await getProfile(b.slug);
+  const provider = String(b.provider || "");
+  if (!PROVIDERS.includes(provider)) throw new FleetError("provider must be linkedin|bni", 422);
+  const status = String(b.status || "");
+  if (!ACCOUNT_STATUS.includes(status) || status === "pending") throw new FleetError("status must be connected|needs_signin|not_connected", 422);
+  await query(
+    `INSERT INTO connected_accounts (profile_id,provider,status,note,last_checked_at) VALUES ($1,$2,$3,$4,now())
+     ON CONFLICT (profile_id,provider) DO UPDATE SET status=$3, note=$4, last_checked_at=now()`,
+    [p.id, provider, status, String(b.note || "").slice(0, 300)]
+  );
+  await log(p.id, "account_status", { provider, status });
+  return { ok: true, provider, status };
+}
+
+/** One row per sender with both providers, so the Connect page can show every sender at once (5 now, more later). */
+export async function accountsOverview() {
+  const profiles = await query("SELECT id, slug, name, linkedin_url, bni_member, bni_url, chapter, score, outreach_unlock, card_status FROM profiles ORDER BY id");
+  const acc = await query("SELECT * FROM connected_accounts");
+  return profiles.map((p) => {
+    const by = (prov) => acc.find((a) => a.profile_id === p.id && a.provider === prov) || { status: "not_connected", note: "", account_url: null, last_checked_at: null };
+    return { ...p, linkedin: by("linkedin"), bni: by("bni") };
+  });
+}
+
+// ---------- voice card and strategy card (written by the connect scan, approved by the owner) ----------
+
+const list = (v, max = 12, len = 60) =>
+  (Array.isArray(v) ? v : String(v || "").split(/[,\n]/)).map((x) => String(x).trim().slice(0, len)).filter(Boolean).slice(0, max);
+
+export function cleanStrategy(s = {}) {
+  const angle_map = {};
+  for (const [k, v] of Object.entries(s.angle_map && typeof s.angle_map === "object" ? s.angle_map : {}).slice(0, 20)) {
+    const key = String(k).trim().slice(0, 60), val = String(v || "").trim().slice(0, 240);
+    if (key && val) angle_map[key] = val;
+  }
+  const out = {
+    sells: String(s.sells || "").trim().slice(0, 300),
+    network: list(s.network),
+    wants: list(s.wants),
+    gap_categories: list(s.gap_categories),
+    angle_map,
+  };
+  if (JSON.stringify(out).includes("{{")) throw new FleetError("strategy card has an unfilled {{placeholder}}", 422);
+  return out;
+}
+
+function cardProblems(voice, st) {
+  const bad = [];
+  if (String(voice || "").trim().length < 40) bad.push("voice card is empty or too short");
+  if (!st.sells) bad.push("'sells' is empty");
+  if (!st.wants.length) bad.push("'wants' is empty");
+  if (!st.gap_categories.length) bad.push("no gap categories");
+  for (const c of st.gap_categories) if (!st.angle_map[c]) bad.push(`gap category '${c}' has no angle`);
+  return bad;
+}
+
+export async function getCard(slug) {
+  const p = await getProfile(slug);
+  return { slug: p.slug, name: p.name, voice: p.voice || "", strategy: p.strategy || {}, card_status: p.card_status, problems: cardProblems(p.voice, cleanStrategy(p.strategy || {})) };
+}
+
+/** Worker door: writes a DRAFT card after reading the sender's own LinkedIn and BNI profile. It cannot overwrite an approved card. */
+async function cardSave(b) {
+  const p = await getProfile(b.slug);
+  if (p.card_status === "approved") throw new FleetError("the owner already approved this card. The owner edits it in the dashboard.", 409);
+  const voice = String(b.voice || "").trim();
+  if (voice.length < 40) throw new FleetError("voice card is empty or too short", 422);
+  if (BAD_CHARS.test(voice)) throw new FleetError("voice card contains em dash or invisible characters", 422);
+  const st = cleanStrategy(b.strategy || {});
+  await query("UPDATE profiles SET voice=$2, strategy=$3::jsonb, card_status='draft' WHERE id=$1", [p.id, voice, JSON.stringify(st)]);
+  await log(p.id, "card_drafted", { categories: st.gap_categories.length });
+  return { ok: true, card_status: "draft", problems: cardProblems(voice, st) };
+}
+
+/** Connections the owner asked for that the worker has not checked yet. */
+async function pendingConnections() {
+  return {
+    pending: await query(
+      `SELECT p.slug, p.name, a.provider, a.account_url, p.linkedin_url, p.bni_url, p.chapter, p.card_status
+         FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='pending' ORDER BY a.requested_at`
+    ),
+  };
+}
+
+// ---------- discovery by LinkedIn search, and the match check ----------
+
+const TITLES = new Set(["mr", "mrs", "ms", "dr", "prof", "ca", "cs", "er"]);
+const nameTokens = (s) =>
+  String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !TITLES.has(w));
+
+/** Same person if the token sets are equal, or the shorter name (at least 2 tokens) sits inside the longer one. */
+export function namesMatch(a, b) {
+  const x = nameTokens(a), y = nameTokens(b);
+  if (!x.length || !y.length) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length < 2) return short.length === long.length && short[0] === long[0];
+  return short.every((t) => long.includes(t));
+}
+
+const companiesMatch = (a, b) => {
+  const x = normCompany(a), y = normCompany(b);
+  return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))));
+};
+
+const FIND_DAILY_READ_CAP = 25;
+
+/** Worker door: people found by the sender's own LinkedIn searches. Needs an approved strategy card, an on-strategy industry and a real hook. */
+async function findCandidates(b) {
+  const p = await getProfile(b.slug);
+  requireLive(p);
+  if (p.card_status !== "approved") throw new FleetError(`approve ${p.slug}'s strategy card first (dashboard, Connect accounts)`, 403);
+  const st = cleanStrategy(p.strategy || {});
+  const allowed = new Set([...st.gap_categories, ...st.wants].map((x) => x.toLowerCase()));
+  const used = await query("SELECT COALESCE(sum((detail->>'read')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='find' AND at >= date_trunc('day', now())", [p.id]);
+  const left = FIND_DAILY_READ_CAP - used[0].n;
+  if (left <= 0) throw new FleetError(`daily search cap reached for '${p.slug}' (${FIND_DAILY_READ_CAP} profiles read)`, 429);
+  const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, left);
+  const out = { read: rows.length, added: 0, already_known: 0, skipped_no_hook: 0, skipped_off_strategy: 0, invalid_urls: 0 };
+  for (const r of rows) {
+    const url_norm = normUrl(r.url);
+    if (!url_norm) { out.invalid_urls++; continue; }
+    if (String(r.hook || "").trim().length < 10) { out.skipped_no_hook++; continue; }
+    if (!allowed.has(String(r.industry || "").trim().toLowerCase())) { out.skipped_off_strategy++; continue; }
+    const ins = await query(
+      `INSERT INTO prospects (url_norm,url,name,company,company_norm,role,hook,extra,source,country,industry,found_for_profile_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'linkedin_search',$9,$10,$11) ON CONFLICT (url_norm) DO NOTHING RETURNING id`,
+      [url_norm, String(r.url), String(r.name || "").slice(0, 120), String(r.company || "").slice(0, 120), normCompany(r.company), String(r.role || "").slice(0, 160),
+       String(r.hook).trim().slice(0, 300), JSON.stringify({ search: String(b.search || "").slice(0, 200) }), String(r.country || "").slice(0, 60), String(r.industry).trim().slice(0, 60), p.id]
+    );
+    ins.length ? out.added++ : out.already_known++;
+  }
+  await log(p.id, "find", { read: rows.length, added: out.added, search: String(b.search || "").slice(0, 120) });
+  return { ...out, read_left_today: left - rows.length };
+}
+
+/** The check before any follow or connection request: the name and company seen on the real profile must match what we hold. */
+async function verifyMatch(b) {
+  const p = await getProfile(b.slug);
+  const id = Number(b.prospect_id) || 0;
+  const pr = await query("SELECT * FROM prospects WHERE id=$1", [id]);
+  if (!pr.length) throw new FleetError("prospect not found", 404);
+  const x = pr[0];
+  if (x.owner_profile_id !== p.id) throw new FleetError("prospect belongs to another profile (or is unclaimed)", 409);
+  if (!String(b.seen_name || "").trim()) throw new FleetError("seen_name is required: the name shown on the real profile", 422);
+  if (x.company && !String(b.seen_company || "").trim()) throw new FleetError("seen_company is required: we hold a company for this person, read it on the profile too", 422);
+  const nameOk = namesMatch(x.name, b.seen_name);
+  const coOk = !x.company || companiesMatch(x.company, b.seen_company);
+  const ok = nameOk && coOk;
+  const note = ok ? "name and company match" : `${nameOk ? "" : `name: held '${x.name}', seen '${b.seen_name}'. `}${coOk ? "" : `company: held '${x.company}', seen '${b.seen_company}'.`}`.trim();
+  await query("UPDATE prospects SET match_status=$2, match_note=$3 WHERE id=$1", [x.id, ok ? "matched" : "mismatch", note]);
+  if (!ok) await stopProspect(x.id, "stopped", "match check failed: wrong person");
+  await log(p.id, "match", { prospect_id: x.id, ok });
+  return { ok, match_status: ok ? "matched" : "mismatch", note };
+}
+
 const FLEET = {
+  find_candidates: findCandidates,
+  verify_match: verifyMatch,
+  card_save: cardSave,
+  pending_connections: pendingConnections,
+  account_status: accountStatus,
   record_outreach: recordOutreach,
   record_stats: recordStats,
   record_event: recordEvent,
@@ -661,6 +830,50 @@ const UI = {
     );
     await log(r[0].id, "onboard_requested", { slug, bni_member: !!b.bni_member });
     return { ok: true, slug };
+  },
+  // The owner asks to connect an account. This only records the request: the worker then checks, in the
+  // owner's own signed-in browser, that the right account is open. Passwords are never collected.
+  async connect_account(b) {
+    const p = await getProfile(b.slug);
+    const provider = String(b.provider || "");
+    if (!PROVIDERS.includes(provider)) throw new FleetError("provider must be linkedin|bni", 422);
+    const url = String(b.account_url || "").trim() || (provider === "linkedin" ? p.linkedin_url : p.bni_url) || "";
+    if (provider === "linkedin" && !/^https:\/\/(www\.)?linkedin\.com\/in\//i.test(url)) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
+    if (provider === "bni" && url && !/^https:\/\//i.test(url)) throw new FleetError("The BNI link must start with https://", 422);
+    await query(
+      `INSERT INTO connected_accounts (profile_id,provider,status,account_url,requested_at) VALUES ($1,$2,'pending',$3,now())
+       ON CONFLICT (profile_id,provider) DO UPDATE SET status='pending', account_url=$3, requested_at=now()`,
+      [p.id, provider, url || null]
+    );
+    if (provider === "linkedin") await query("UPDATE profiles SET linkedin_url=$2 WHERE id=$1", [p.id, url]);
+    if (provider === "bni") await query("UPDATE profiles SET bni_member=true, bni_url=COALESCE($2,bni_url) WHERE id=$1", [p.id, url || null]);
+    await log(p.id, "connect_requested", { provider });
+    return { ok: true, status: "pending" };
+  },
+  // Owner door: edit the card. Any edit sends it back to draft until the owner approves it again.
+  async card_update(b) {
+    const p = await getProfile(b.slug);
+    const voice = String(b.voice ?? p.voice ?? "").trim();
+    if (BAD_CHARS.test(voice)) throw new FleetError("voice card contains em dash or invisible characters", 422);
+    const st = cleanStrategy(b.strategy || {});
+    await query("UPDATE profiles SET voice=$2, strategy=$3::jsonb, card_status='draft' WHERE id=$1", [p.id, voice, JSON.stringify(st)]);
+    await log(p.id, "card_edited", {});
+    return { ok: true, card_status: "draft", problems: cardProblems(voice, st) };
+  },
+  async card_approve(b) {
+    const p = await getProfile(b.slug);
+    const bad = cardProblems(p.voice, cleanStrategy(p.strategy || {}));
+    if (bad.length) throw new FleetError(`card is not complete: ${bad.join("; ")}`, 422);
+    await query("UPDATE profiles SET card_status='approved' WHERE id=$1", [p.id]);
+    await log(p.id, "card_approved", {});
+    return { ok: true, card_status: "approved" };
+  },
+  async disconnect_account(b) {
+    const p = await getProfile(b.slug);
+    if (!PROVIDERS.includes(String(b.provider))) throw new FleetError("provider must be linkedin|bni", 422);
+    await query("UPDATE connected_accounts SET status='not_connected', note='' WHERE profile_id=$1 AND provider=$2", [p.id, b.provider]);
+    await log(p.id, "account_disconnected", { provider: b.provider });
+    return { ok: true };
   },
   async set_auto_approve(b) {
     const v = b.on ? "on" : "off";

@@ -22,11 +22,10 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bni_member BOOLEAN NOT NULL DEFAUL
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bni_url TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chapter TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS onboarding TEXT NOT NULL DEFAULT 'active';
-
-ALTER TABLE prospects ADD COLUMN IF NOT EXISTS followed_at TIMESTAMPTZ;
-ALTER TABLE prospects ADD COLUMN IF NOT EXISTS connected_at TIMESTAMPTZ;
-ALTER TABLE prospects ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
-ALTER TABLE prospects ADD COLUMN IF NOT EXISTS meeting_at TIMESTAMPTZ;
+-- Strategy card written by the connect scan: sells, network, wants, gap categories, angle map. The owner approves it.
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS strategy JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS card_status TEXT NOT NULL DEFAULT 'none'
+  CHECK (card_status IN ('none','draft','approved'));
 
 CREATE TABLE IF NOT EXISTS profile_audits (
   id          SERIAL PRIMARY KEY,
@@ -68,6 +67,18 @@ CREATE TABLE IF NOT EXISTS prospects (
 );
 CREATE INDEX IF NOT EXISTS prospects_owner_idx   ON prospects(owner_profile_id, status);
 CREATE INDEX IF NOT EXISTS prospects_company_idx ON prospects(company_norm);
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS followed_at TIMESTAMPTZ;
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS connected_at TIMESTAMPTZ;
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS meeting_at TIMESTAMPTZ;
+-- Discovery by LinkedIn search: where the person is, what field they work in, and which sender found them.
+-- A connection request needs match_status = 'matched' (name and company seen on the real profile).
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS country TEXT DEFAULT '';
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS industry TEXT DEFAULT '';
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS match_status TEXT NOT NULL DEFAULT 'unchecked'
+  CHECK (match_status IN ('unchecked','matched','mismatch'));
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS match_note TEXT DEFAULT '';
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS found_for_profile_id INT REFERENCES profiles(id);
 
 -- One profile per company, decided by primary-key arbitration so two profiles
 -- claiming at the same instant cannot both win the same company.
@@ -157,6 +168,21 @@ CREATE TABLE IF NOT EXISTS settings (
   set_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- One row per sender per provider. The owner asks for a connection in the dashboard; the worker
+-- verifies it in the owner's own signed-in browser and reports back. No passwords are ever stored.
+CREATE TABLE IF NOT EXISTS connected_accounts (
+  id               SERIAL PRIMARY KEY,
+  profile_id       INT NOT NULL REFERENCES profiles(id),
+  provider         TEXT NOT NULL CHECK (provider IN ('linkedin','bni')),
+  status           TEXT NOT NULL DEFAULT 'not_connected'
+                   CHECK (status IN ('not_connected','pending','connected','needs_signin')),
+  account_url      TEXT,
+  note             TEXT DEFAULT '',
+  requested_at     TIMESTAMPTZ,
+  last_checked_at  TIMESTAMPTZ,
+  UNIQUE (profile_id, provider)
+);
+
 -- Row-level security with no policies: on Supabase this shuts the public API (anon / authenticated
 -- keys) out of every table. The dashboard connects with the database role, which bypasses RLS.
 -- Prospect names and companies are personal data and must never be readable through the API.
@@ -171,3 +197,4 @@ ALTER TABLE engagements       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE settings          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE profile_stats      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connected_accounts ENABLE ROW LEVEL SECURITY;

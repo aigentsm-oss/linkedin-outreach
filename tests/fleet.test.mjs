@@ -189,3 +189,99 @@ test("expired claims return to the pool so an interrupted session strands nobody
   await query("UPDATE prospects SET claim_expires_at = now() - interval '1 minute'");
   assert.equal((await F("claim", { slug: "b", n: 2 })).claimed.length, 2, "expired lease is released");
 });
+
+test("connected accounts: owner requests, worker confirms, no passwords, one row per sender per provider", async () => {
+  const { accountsOverview } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]); await mkProfile("b", "B", ["y"]);
+  let rows = await accountsOverview();
+  assert.deepEqual(rows.map((r) => [r.slug, r.linkedin.status, r.bni.status]), [["a", "not_connected", "not_connected"], ["b", "not_connected", "not_connected"]]);
+
+  await reject(U("connect_account", { slug: "a", provider: "twitter" }), /provider/);
+  await reject(U("connect_account", { slug: "a", provider: "linkedin", account_url: "https://example.com/x" }), /LinkedIn profile link/);
+  await U("connect_account", { slug: "a", provider: "linkedin", account_url: "https://www.linkedin.com/in/a-person/" });
+  await U("connect_account", { slug: "a", provider: "linkedin", account_url: "https://www.linkedin.com/in/a-person/" });
+  rows = await accountsOverview();
+  assert.equal(rows[0].linkedin.status, "pending");
+  assert.equal(rows[1].linkedin.status, "not_connected", "another sender is untouched");
+  assert.equal((await query("SELECT count(*)::int AS n FROM connected_accounts"))[0].n, 1, "re-requesting does not duplicate the row");
+
+  await reject(F("account_status", { slug: "a", provider: "linkedin", status: "pending" }), /status must be/);
+  await F("account_status", { slug: "a", provider: "linkedin", status: "needs_signin", note: "wrong account open" });
+  assert.equal((await accountsOverview())[0].linkedin.status, "needs_signin");
+  await F("account_status", { slug: "a", provider: "linkedin", status: "connected" });
+  assert.equal((await accountsOverview())[0].linkedin.status, "connected");
+
+  await U("connect_account", { slug: "b", provider: "bni", account_url: "https://bniconnect.example/profile/1" });
+  const b = (await accountsOverview())[1];
+  assert.equal(b.bni_member, true);
+  await U("disconnect_account", { slug: "a", provider: "linkedin" });
+  assert.equal((await accountsOverview())[0].linkedin.status, "not_connected");
+});
+
+test("search discovery: approved card, on-strategy and hooked only, per-sender pool, match check before any follow", async () => {
+  const { namesMatch } = await import("../dashboard/lib/fleet.mjs");
+  assert.ok(namesMatch("Dr. Anita Rao", "Anita Rao"));
+  assert.ok(namesMatch("Rao Anita", "Anita Rao"));
+  assert.ok(namesMatch("José García", "Jose Garcia"));
+  assert.ok(!namesMatch("Anita Rao", "Anita Rai"));
+  assert.ok(!namesMatch("Anita", "Anita Rao"), "a single first name is never enough");
+
+  await mkProfile("a", "A", ["x"]); await mkProfile("b", "B", ["y"]);
+  const voice = "Short sentences. Opens with a number. Never says synergy. Writes like a person explaining to a friend.";
+  const strategy = { sells: "AI automation", network: ["Marketing"], wants: ["Clinics"], gap_categories: ["Healthcare", "Logistics"], angle_map: { Healthcare: "Cuts front-desk admin", Logistics: "Automates dispatch updates" } };
+  const row = (n, extra = {}) => ({ url: `https://www.linkedin.com/in/found-${n}/`, name: `Found Person${n}`, company: "Acme Clinic", role: "Manager", hook: "Posted about patient no-shows last week", country: "UK", industry: "Healthcare", ...extra });
+
+  await reject(F("find_candidates", { slug: "a", rows: [row(1)] }), /strategy card first/);
+  await F("card_save", { slug: "a", voice, strategy });
+  await reject(F("find_candidates", { slug: "a", rows: [row(1)] }), /strategy card first/);
+  await U("card_approve", { slug: "a" });
+
+  const r = await F("find_candidates", { slug: "a", search: "clinic managers UK", rows: [row(1), row(2), row(3, { hook: "" }), row(4, { industry: "Mining" }), row(5, { url: "nope" }), row(1)] });
+  assert.deepEqual([r.read, r.added, r.already_known, r.skipped_no_hook, r.skipped_off_strategy, r.invalid_urls], [6, 2, 1, 1, 1, 1]);
+  assert.equal((await query("SELECT country, industry, source FROM prospects ORDER BY id LIMIT 1"))[0].country, "UK");
+
+  assert.equal((await F("claim", { slug: "b", n: 5 })).claimed.length, 0, "people found for A are never handed to B");
+  const mine = (await F("claim", { slug: "a", n: 5 })).claimed;
+  assert.equal(mine.length, 2);
+
+  await reject(F("verify_match", { slug: "a", prospect_id: mine[0].id }), /seen_name/);
+  await reject(F("verify_match", { slug: "a", prospect_id: mine[0].id, seen_name: mine[0].name }), /seen_company/);
+  await reject(F("record_outreach", { slug: "a", prospect_id: mine[0].id, event: "followed" }), /verify the match first/);
+  const bad = await F("verify_match", { slug: "a", prospect_id: mine[1].id, seen_name: "Somebody Else", seen_company: "Acme Clinic" });
+  assert.equal(bad.ok, false);
+  assert.equal((await query("SELECT status, match_status FROM prospects WHERE id=$1", [mine[1].id]))[0].status, "stopped", "a wrong person is stopped for good");
+  const good = await F("verify_match", { slug: "a", prospect_id: mine[0].id, seen_name: "Found Person1 ", seen_company: "Acme Clinic Ltd" });
+  assert.equal(good.ok, true);
+  assert.equal((await F("record_outreach", { slug: "a", prospect_id: mine[0].id, event: "followed" })).ok, true);
+
+  const big = Array.from({ length: 30 }, (_, i) => row(100 + i, { hook: "" }));
+  assert.equal((await F("find_candidates", { slug: "a", rows: big })).read_left_today, 0, "25 profiles read per sender per day");
+  await reject(F("find_candidates", { slug: "a", rows: [row(200)] }), /daily search cap/);
+});
+
+test("strategy card: worker drafts, owner edits and approves, every gap category needs an angle, approved card is protected", async () => {
+  const { getCard, cleanStrategy } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]);
+  await U("connect_account", { slug: "a", provider: "linkedin", account_url: "https://www.linkedin.com/in/a-person/" });
+  assert.deepEqual((await F("pending_connections")).pending.map((r) => [r.slug, r.provider]), [["a", "linkedin"]]);
+
+  const voice = "Short sentences. Opens with a number. Never says synergy. Writes like a person explaining to a friend.";
+  await reject(F("card_save", { slug: "a", voice: "too short", strategy: {} }), /voice card/);
+  await reject(F("card_save", { slug: "a", voice, strategy: { sells: "{{fill}}" } }), /placeholder/);
+
+  const strategy = { sells: "AI automation for small teams", network: "Marketing, Finance", wants: ["Clinics", "Logistics"], gap_categories: ["Healthcare", "Logistics"], angle_map: { Healthcare: "Cuts front-desk admin" } };
+  const saved = await F("card_save", { slug: "a", voice, strategy });
+  assert.equal(saved.card_status, "draft");
+  assert.deepEqual(saved.problems, ["gap category 'Logistics' has no angle"]);
+  assert.deepEqual(cleanStrategy(strategy).network, ["Marketing", "Finance"], "comma text becomes a list");
+
+  await reject(U("card_approve", { slug: "a" }), /no angle/);
+  await U("card_update", { slug: "a", voice, strategy: { ...strategy, angle_map: { Healthcare: "Cuts front-desk admin", Logistics: "Automates dispatch updates" } } });
+  assert.deepEqual((await getCard("a")).problems, []);
+  await U("card_approve", { slug: "a" });
+  assert.equal((await getCard("a")).card_status, "approved");
+
+  await reject(F("card_save", { slug: "a", voice, strategy }), /already approved/);
+  await U("card_update", { slug: "a", voice, strategy: { ...strategy, angle_map: { Healthcare: "x", Logistics: "y" } } });
+  assert.equal((await getCard("a")).card_status, "draft", "an owner edit sends the card back to draft");
+});
