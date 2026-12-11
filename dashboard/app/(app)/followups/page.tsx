@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
-import { overview, fleetAction } from "../../../lib/fleet.mjs";
+import { overview, fleetAction, followupMode } from "../../../lib/fleet.mjs";
 import { Avatar, Pill, SectionHead, fmtDate } from "../../components/bits";
 
 export const dynamic = "force-dynamic";
@@ -9,12 +9,15 @@ const NEXT: Record<string, string> = { dm1: "First message", fu1: "Follow-up", f
 
 export default async function FollowUps() {
   requireSession();
+  const fup = await followupMode();
   const profiles: any[] = await overview();
   const groups = await Promise.all(profiles.map(async (p) => ({ p, due: ((await fleetAction("due_followups", { slug: p.slug })) as any).due as any[] })));
   const total = groups.reduce((n, g) => n + g.due.length, 0);
   return (
     <>
-      <SectionHead desc="Messages that are due next. The machine writes them for you to approve; nothing here needs typing from you.">
+      <SectionHead desc={fup === "auto"
+        ? "Messages due next. Automatic is on, so follow-ups are approved and sent by the machine after you send the request and first message."
+        : "Messages due next. Manual is on, so you approve each follow-up before it goes out."}>
         <Pill tone={total ? "amber" : "green"}>{total ? `${total} due` : "Nothing due"}</Pill>
       </SectionHead>
       {total === 0 && (

@@ -180,3 +180,16 @@ label.sub{display:block}
 @media(max-width:900px){.sidebar{position:fixed;left:-270px;top:0;width:250px;height:100vh;transition:left .2s}.sidebar.open{left:0;box-shadow:0 0 40px #0004}.scrim{display:block;position:fixed;inset:0;background:#1118276a;z-index:2}.main{padding:20px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}.inbox{grid-template-columns:1fr}.threadlist{border-right:0;border-bottom:1px solid var(--line);max-height:260px}}
 @media(max-width:620px){.main{padding:14px}.pagetitle{font-size:19px}.topbar{align-items:flex-start}.topright{gap:5px}.workspace{max-width:115px}.metrics{gap:8px}.card{padding:13px}.three{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Glassmorphism: soft gradient backdrop, frosted surfaces, hairline highlights. */
+body{background:radial-gradient(1200px 850px at 8% -10%,#dbe5ff 0%,transparent 58%),radial-gradient(1000px 700px at 102% 0%,#ecdcff 0%,transparent 55%),radial-gradient(900px 700px at 50% 115%,#d6f3ea 0%,transparent 60%),#eef2fa;background-attachment:fixed}
+.card,.signin-card{background:rgba(255,255,255,.62);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);border:1px solid rgba(255,255,255,.72);box-shadow:0 10px 34px #17203310,inset 0 1px 0 #ffffffa6}
+.sidebar{background:rgba(255,255,255,.56);backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);border-right:1px solid rgba(255,255,255,.66)}
+.hamb,.iconbtn,.workspace,.btn{background:rgba(255,255,255,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:rgba(255,255,255,.8)}
+.btn:hover{background:rgba(255,255,255,.85)}
+.noticepanel{background:rgba(255,255,255,.8);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);border-color:rgba(255,255,255,.85)}
+.modal{background:rgba(255,255,255,.82);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%)}
+.autochip{background:rgba(255,255,255,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.toast{background:rgba(24,34,56,.86);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.signin{background:transparent}
+@media(max-width:900px){.sidebar{background:rgba(255,255,255,.9)}}

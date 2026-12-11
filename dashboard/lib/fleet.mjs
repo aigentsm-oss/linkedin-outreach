@@ -271,7 +271,10 @@ async function queueDraft(b) {
   }
   if (b.kind === "invite") await query("UPDATE prospects SET status='drafted', claim_expires_at=NULL WHERE id=$1", [pro.id]);
   await log(p.id, "draft", { kind: b.kind, prospect_id: pro.id });
-  if (await autoApproveOn()) {
+  // Follow-ups obey their own switch (manual by default); everything else uses Auto-approve.
+  const isFollowup = b.kind === "fu1" || b.kind === "fu2";
+  const auto = isFollowup ? (await followupMode()) === "auto" : await autoApproveOn();
+  if (auto) {
     await setApproval({ entity: "draft", id: ins[0].id }, "approved");
     return { queued: true, draft_id: ins[0].id, approval: "approved", auto_approved: true };
   }
@@ -335,6 +338,13 @@ async function recordReply(b) {
 export async function autoApproveOn() {
   const r = await query("SELECT value FROM settings WHERE key='auto_approve'");
   return r.length > 0 && r[0].value === "on";
+}
+
+// Follow-ups (fu1/fu2) are manual by default: the owner sends the request, then
+// approves each follow-up. The owner can switch them to automatic in Settings.
+export async function followupMode() {
+  const r = await query("SELECT value FROM settings WHERE key='followup_mode'");
+  return r.length > 0 && r[0].value === "auto" ? "auto" : "manual";
 }
 
 async function queuePost(b) {
@@ -1146,6 +1156,11 @@ const UI = {
     const v = b.on ? "on" : "off";
     await query("INSERT INTO settings (key,value,set_at) VALUES ('auto_approve',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [v]);
     return { ok: true, auto_approve: v };
+  },
+  async set_followup_mode(b) {
+    const mode = b.mode === "auto" ? "auto" : "manual";
+    await query("INSERT INTO settings (key,value,set_at) VALUES ('followup_mode',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [mode]);
+    return { ok: true, followup_mode: mode };
   },
   approve: (b) => setApproval(b, "approved"),
   reject: (b) => setApproval(b, "rejected"),

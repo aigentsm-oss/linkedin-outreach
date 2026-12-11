@@ -44,6 +44,22 @@ Length: 900-1,300 characters is the working range for a text post. Under 400
 reads as a thought, not a post. Over 2,000 needs to earn every line, and the
 "see more" tap has to be paid for by line 2.
 
+## Format: rotate, do not template
+
+- **Do not default to the same paragraph-shaped post every time.** Across
+  posts, rotate: a one-line observation, 3-5 short lines, a list of three, a
+  question, a mini-story, a before/after. The format is part of the idea.
+- **Match the writer's casing.** If their voice sample starts lines in
+  lowercase, uses fragments, or drops full stops, copy that. Do not force a
+  capital letter at the start of every line or Title Case every sentence.
+- **Never open two posts the same way.** "I used to X, now Y" is one post, not
+  a house style. Change the opening move each time.
+- **One line is a valid post.** Do not pad a short thought into paragraphs to
+  look substantial. Short is fine when it is sharp.
+- **Messages are not essays.** In invites and DMs, vary the opener; do not
+  always use "Hi {name}," and do not send a paragraph wall. Short lines, one
+  ask.
+
 ## The loop
 
 **1. Pick three hooks, not one.** Run the idea through `hooks.json` and choose

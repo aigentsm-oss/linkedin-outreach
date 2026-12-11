@@ -541,3 +541,12 @@ test("account URL normalization and notification routes", async () => {
   assert.equal(after.linkedin.status, "connected");
   assert.equal((await query("SELECT onboarding FROM profiles WHERE slug='subhajit'"))[0].onboarding, "active");
 });
+
+test("follow-ups are manual by default and the owner can switch them to automatic", async () => {
+  const { followupMode } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal(await followupMode(), "manual");
+  assert.equal((await U("set_followup_mode", { mode: "auto" })).followup_mode, "auto");
+  assert.equal(await followupMode(), "auto");
+  await U("set_followup_mode", { mode: "manual" });
+  assert.equal(await followupMode(), "manual");
+});

@@ -66,6 +66,15 @@ Two. That is the number.
 
 Then stop. A third follow-up converts nobody and costs the relationship.
 
+## Format: vary the message body
+
+- Do not default to a paragraph under a "Hi {name}," opener. Rotate openers:
+  the specific reference first, a short question, a one-line observation.
+- Keep the body to short lines. One idea per line, blank line between ideas.
+- Match the writer's casing habits. If they type in lowercase, do not force
+  every sentence to start with a capital letter.
+- Never send the same structure twice in a row across different people.
+
 ## Never
 
 - Never send an automated connection or message sequence. Automated outreach

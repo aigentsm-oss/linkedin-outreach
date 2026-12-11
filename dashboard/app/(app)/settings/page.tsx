@@ -1,13 +1,14 @@
 import { requireSession } from "../../../lib/guard";
-import { autoApproveOn, overlapCheck } from "../../../lib/fleet.mjs";
+import { autoApproveOn, followupMode, overlapCheck } from "../../../lib/fleet.mjs";
 import { Pill, SectionHead } from "../../components/bits";
 import AutoApproveToggle from "../../components/AutoApproveToggle";
+import FollowupModeToggle from "../../components/FollowupModeToggle";
 
 export const dynamic = "force-dynamic";
 
 export default async function Settings() {
   requireSession();
-  const [auto, overlap]: [boolean, any] = await Promise.all([autoApproveOn(), overlapCheck()]);
+  const [auto, fup, overlap]: [boolean, "manual" | "auto", any] = await Promise.all([autoApproveOn(), followupMode(), overlapCheck()]);
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
@@ -16,6 +17,15 @@ export default async function Settings() {
         <div className="listrow">
           <div className="grow"><div className="name">Let the machine approve its own work</div><div className="sub">Its posts and messages go out after its safety checks pass: no repeats, no blanks, daily limits kept. Turn this off and everything waits for your OK.</div></div>
           <AutoApproveToggle on={auto} />
+        </div>
+        <div className="listrow">
+          <div className="grow">
+            <div className="name">Follow-ups: {fup === "auto" ? "automatic" : "manual"}</div>
+            <div className="sub">{fup === "auto"
+              ? "The machine approves and sends the +4 day and +10 day follow-ups after you send the first message and request. You still send the connection request by hand."
+              : "You approve each follow-up before it goes out (+4 day and +10 day, after you send the request and first message by hand)."}</div>
+          </div>
+          <FollowupModeToggle mode={fup} />
         </div>
         <div className="listrow">
           <div className="grow"><div className="name">Replies to people are written by you</div><div className="sub">The machine only sends a reply after you save it. This cannot be turned off.</div></div>
