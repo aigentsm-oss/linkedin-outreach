@@ -15,7 +15,7 @@ const PATHS: Record<string, ReactNode> = {
   performance: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   profiles: <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" /></>,
   accounts: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
-  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></>,
+  settings: <><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>,
   collapse: <path d="m11 17-5-5 5-5M18 17l-5-5 5-5" />,
   expand: <path d="m13 17 5-5-5-5M6 17l5-5-5-5" />,
   bell: <><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></>,
@@ -50,7 +50,7 @@ const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((
 
 export default function Shell({ pending, replies, profiles, auto, notes, children }: { pending: number; replies: number; profiles: SideProfile[]; auto: boolean; notes: Note[]; children: ReactNode }) {
   const path = usePathname() || "/";
-  const [collapsed, setCollapsed] = useState(false);
+  const [sideOpen, setSideOpen] = useState(true);
   const [mobile, setMobile] = useState(false);
   const [open, setOpen] = useState(false);
   const base = "/" + (path.split("/")[1] || "");
@@ -58,7 +58,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
   const on = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
   const unread = notes.filter((n) => n.urgent).length;
   const count = (b?: Item["badge"]) => (b === "approvals" ? pending : b === "replies" ? replies : 0);
-  const toggleMenu = () => { if (typeof window !== "undefined" && window.innerWidth <= 900) setMobile(!mobile); else setCollapsed(!collapsed); };
+  const toggleMenu = () => { if (typeof window !== "undefined" && window.innerWidth <= 900) setMobile(!mobile); else setSideOpen(!sideOpen); };
 
   const link = (i: Item) => {
     const n = count(i.badge);
@@ -72,7 +72,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
 
   return (
     <div className="app">
-      <aside className={"sidebar" + (collapsed ? " collapsed" : "") + (mobile ? " open" : "")} aria-label="Main menu">
+      <aside className={"sidebar" + (!sideOpen ? " hidden" : "") + (mobile ? " open" : "")} aria-label="Main menu">
         <div className="brand"><div className="brandmark">F</div><div className="brandcopy"><div className="brandname">Fleet Control</div><div className="brandsub">Outreach workspace</div></div></div>
 
         <div className="navlabel">WORKSPACE</div>
@@ -95,9 +95,6 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
           <span className="autotext"><b>{auto ? "Auto-approve is on" : "Auto-approve is off"}</b><small>{auto ? "The machine approves its own work" : "You approve everything"}</small></span>
         </Link>
 
-        <button className="nav collapsebtn" onClick={() => setCollapsed(!collapsed)} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
-          <span className="ico"><Icon name={collapsed ? "expand" : "collapse"} /></span><span className="navtext collapseword">Collapse sidebar</span>
-        </button>
         <div className="userbox"><div className="avatar">YO</div><div className="usercopy"><b>You</b><small>Workspace owner</small></div></div>
       </aside>
       {mobile && <div className="scrim" onClick={() => setMobile(false)} />}
