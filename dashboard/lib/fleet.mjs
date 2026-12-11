@@ -347,6 +347,12 @@ export async function followupMode() {
   return r.length > 0 && r[0].value === "auto" ? "auto" : "manual";
 }
 
+// The name/company match check is on by default; the owner may switch it off in Settings.
+export async function matchCheckOn() {
+  const r = await query("SELECT value FROM settings WHERE key='match_check'");
+  return !(r.length > 0 && r[0].value === "off");
+}
+
 async function queuePost(b) {
   const p = await getProfile(b.slug);
   checkText(b.body, b.humanizer_score, "post", PASS);
@@ -579,7 +585,7 @@ async function recordOutreach(b) {
   if (pr[0].owner_profile_id !== p.id) throw new FleetError("prospect belongs to another profile (or is unclaimed)", 409);
   const ev = String(b.event || "");
   // No follow or connection request until the real profile was checked against the name and company we hold.
-  if ((ev === "followed" || ev === "invite_sent") && pr[0].match_status !== "matched")
+  if ((ev === "followed" || ev === "invite_sent") && (await matchCheckOn()) && pr[0].match_status !== "matched")
     throw new FleetError("verify the match first: run verify_match with the name and company seen on the real profile", 409);
   if (ev === "followed") {
     await query("UPDATE prospects SET followed_at=COALESCE(followed_at, now()) WHERE id=$1", [id]);
@@ -1024,7 +1030,44 @@ async function markSent(b) {
   return { ok: true };
 }
 
+/**
+ * Owner-only: remove a sender and everything attached to it.
+ * The caller must type the slug to confirm, so a stray click cannot wipe a profile.
+ */
+async function deleteProfile(b) {
+  const p = await getProfile(b.slug);
+  if (String(b.confirm || "").trim().toLowerCase() !== p.slug.toLowerCase())
+    throw new FleetError(`type '${p.slug}' to confirm deleting this profile`, 422);
+  await query("BEGIN");
+  try {
+    await query(`DELETE FROM replies WHERE profile_id=$1 OR prospect_id IN (SELECT id FROM prospects WHERE owner_profile_id=$1)`, [p.id]);
+    await query("DELETE FROM engagements WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM drafts WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM posts WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM profile_stats WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM connected_accounts WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM profile_versions WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM profile_audits WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM company_owners WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM prospects WHERE owner_profile_id=$1", [p.id]);
+    await query("UPDATE prospects SET found_for_profile_id=NULL WHERE found_for_profile_id=$1", [p.id]);
+    await query("UPDATE events SET profile_id=NULL WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM profiles WHERE id=$1", [p.id]);
+    await query("COMMIT");
+  } catch (e) {
+    await query("ROLLBACK");
+    throw e;
+  }
+  return { ok: true, deleted: p.slug };
+}
+
 const UI = {
+  delete_profile: deleteProfile,
+  async set_match_check(b) {
+    const v = b.on ? "on" : "off";
+    await query("INSERT INTO settings (key,value,set_at) VALUES ('match_check',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [v]);
+    return { ok: true, match_check: v };
+  },
   async mark_followed(b) {
     const r = await query("UPDATE prospects SET followed_at=COALESCE(followed_at, now()) WHERE id=$1 RETURNING id", [Number(b.prospect_id) || 0]);
     if (!r.length) throw new FleetError("person not found", 404);
@@ -1147,7 +1190,9 @@ const UI = {
        ON CONFLICT (profile_id,provider) DO UPDATE SET status='connected', account_url=COALESCE($3, connected_accounts.account_url), note='Confirmed in dashboard', last_checked_at=now()`,
       [p.id, provider, url || null]
     );
-    if (provider === "linkedin") await query("UPDATE profiles SET linkedin_url=$2, onboarding='active' WHERE id=$1", [p.id, url]);
+    // New profiles go straight into the onboarding queue the moment the account is connected,
+    // so the worker starts the skills without the owner pressing anything else.
+    if (provider === "linkedin") await query("UPDATE profiles SET linkedin_url=$2, onboarding=CASE WHEN score IS NULL THEN 'requested' ELSE onboarding END WHERE id=$1", [p.id, url]);
     if (provider === "bni") await query("UPDATE profiles SET bni_member=true, bni_url=COALESCE($2,bni_url) WHERE id=$1", [p.id, url || null]);
     await log(p.id, "account_confirmed", { provider });
     return { ok: true, status: "connected" };

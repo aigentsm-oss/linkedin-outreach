@@ -15,7 +15,7 @@ export default async function Profiles() {
   const acc: Record<string, any> = Object.fromEntries(accounts.map((a) => [a.slug, a]));
   return (
     <>
-      <SectionHead desc="Each profile has its own people, plan and voice. Add as many as you need.">
+      <SectionHead desc="A profile is the person you are building: their voice, plan and people. It is not a login. Connect that person's LinkedIn and BNI under Accounts.">
         <AddProfileModal />
       </SectionHead>
       {k.senders.length === 0 && <div className="card empty">No profiles yet. Press Add profile to start.</div>}

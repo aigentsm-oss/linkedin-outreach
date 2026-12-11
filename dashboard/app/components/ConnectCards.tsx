@@ -42,7 +42,9 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
     if (logoutWin) logoutWin.opener = null;
     const res = await run("disconnect_account", { slug, provider });
     if (res?.ok && logoutWin) {
-      logoutWin.location.href = "https://www.linkedin.com/m/logout/";
+      // LinkedIn's sign-in security page has "Sign out of all sessions", which ends every
+      // browser/device session, not just this tab.
+      logoutWin.location.href = "https://www.linkedin.com/psettings/sign-in-security";
     } else if (logoutWin) {
       logoutWin.close();
     }

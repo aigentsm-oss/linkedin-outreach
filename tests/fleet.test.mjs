@@ -539,7 +539,11 @@ test("account URL normalization and notification routes", async () => {
   await U("confirm_account", { slug: "subhajit", provider: "linkedin" });
   const after = (await accountsOverview()).find((x) => x.slug === "subhajit");
   assert.equal(after.linkedin.status, "connected");
-  assert.equal((await query("SELECT onboarding FROM profiles WHERE slug='subhajit'"))[0].onboarding, "active");
+  assert.equal((await query("SELECT onboarding FROM profiles WHERE slug='subhajit'"))[0].onboarding, "requested",
+    "a profile that has never been scanned joins the onboarding queue as soon as its account is connected");
+  await U("confirm_account", { slug: "v", provider: "linkedin" });
+  assert.equal((await query("SELECT onboarding FROM profiles WHERE slug='v'"))[0].onboarding, "active",
+    "an already-scanned profile is not sent back through onboarding");
 });
 
 test("follow-ups are manual by default and the owner can switch them to automatic", async () => {
@@ -549,4 +553,35 @@ test("follow-ups are manual by default and the owner can switch them to automati
   assert.equal(await followupMode(), "auto");
   await U("set_followup_mode", { mode: "manual" });
   assert.equal(await followupMode(), "manual");
+});
+
+test("the right-person check is on by default and the owner can switch it off", async () => {
+  const { matchCheckOn } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal(await matchCheckOn(), true);
+  await mkProfile("a", "A", ["x"]);
+  await load(1);
+  const [p] = (await F("claim", { slug: "a", n: 1 })).claimed;
+  await reject(F("record_outreach", { slug: "a", prospect_id: p.id, event: "followed" }), /verify the match first/);
+  assert.equal((await U("set_match_check", { on: false })).match_check, "off");
+  assert.equal(await matchCheckOn(), false);
+  assert.equal((await F("record_outreach", { slug: "a", prospect_id: p.id, event: "followed" })).ok, true);
+  await U("set_match_check", { on: true });
+  assert.equal(await matchCheckOn(), true);
+});
+
+test("the owner can delete a profile only after typing its name", async () => {
+  await mkProfile("gone", "Gone Person", ["x"]);
+  await load(3);
+  const [claimed] = (await F("claim", { slug: "gone", n: 1 })).claimed;
+  await U("connect_account", { slug: "gone", provider: "linkedin", account_url: "linkedin.com/in/gone-person" });
+
+  await reject(U("delete_profile", { slug: "gone", confirm: "nope" }), /type 'gone'/);
+  assert.equal((await query("SELECT count(*)::int AS n FROM profiles"))[0].n, 1, "a wrong confirmation deletes nothing");
+
+  const out = await U("delete_profile", { slug: "gone", confirm: "GONE" });
+  assert.equal(out.deleted, "gone");
+  assert.equal((await query("SELECT count(*)::int AS n FROM profiles"))[0].n, 0);
+  assert.equal((await query("SELECT count(*)::int AS n FROM prospects WHERE id=$1", [claimed.id]))[0].n, 0, "the deleted profile's people go with it");
+  assert.equal((await query("SELECT count(*)::int AS n FROM prospects"))[0].n, 2, "unclaimed people stay in the shared pool");
+  assert.equal((await query("SELECT count(*)::int AS n FROM connected_accounts"))[0].n, 0);
 });

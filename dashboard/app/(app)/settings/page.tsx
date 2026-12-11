@@ -1,18 +1,19 @@
 import { requireSession } from "../../../lib/guard";
-import { autoApproveOn, followupMode, overlapCheck } from "../../../lib/fleet.mjs";
+import { autoApproveOn, followupMode, matchCheckOn, overlapCheck } from "../../../lib/fleet.mjs";
 import { Pill, SectionHead } from "../../components/bits";
 import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
+import MatchCheckToggle from "../../components/MatchCheckToggle";
 
 export const dynamic = "force-dynamic";
 
 export default async function Settings() {
   requireSession();
-  const [auto, fup, overlap]: [boolean, "manual" | "auto", any] = await Promise.all([autoApproveOn(), followupMode(), overlapCheck()]);
+  const [auto, fup, match, overlap]: [boolean, "manual" | "auto", boolean, any] = await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck()]);
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
-      <SectionHead desc="How much the machine does on its own, and the rules it always follows." />
+      <SectionHead desc="How much the machine does on its own, and the checks you can adjust." />
       <div className="card" style={{ marginBottom: 15 }}>
         <div className="listrow">
           <div className="grow"><div className="name">Let the machine approve its own work</div><div className="sub">Its posts and messages go out after its safety checks pass: no repeats, no blanks, daily limits kept. Turn this off and everything waits for your OK.</div></div>
@@ -28,16 +29,18 @@ export default async function Settings() {
           <FollowupModeToggle mode={fup} />
         </div>
         <div className="listrow">
-          <div className="grow"><div className="name">Replies to people are written by you</div><div className="sub">The machine only sends a reply after you save it. This cannot be turned off.</div></div>
-          <Pill tone="green">Always on</Pill>
+          <div className="grow"><div className="name">Replies to people are written by you</div><div className="sub">The machine only sends a reply after you save it. Replies are never auto-written.</div></div>
+          <Pill tone="green">Owner only</Pill>
         </div>
         <div className="listrow">
           <div className="grow"><div className="name">Daily limits</div><div className="sub">5 new people for each profile each day, and at most 20 connection requests a day for each profile.</div></div>
-          <Pill>Fixed</Pill>
+          <Pill>Capped</Pill>
         </div>
         <div className="listrow">
-          <div className="grow"><div className="name">Right person check</div><div className="sub">Before any connection request, the name and company on the real profile must match. A wrong match is stopped for good.</div></div>
-          <Pill tone="green">Always on</Pill>
+          <div className="grow"><div className="name">Right person check: {match ? "on" : "off"}</div><div className="sub">{match
+            ? "Before any connection request, the name and company on the real profile must match. A wrong match is stopped for good."
+            : "Off: requests and follows can go out without the name/company check. Turn it back on for safer outreach."}</div></div>
+          <MatchCheckToggle on={match} />
         </div>
         <div className="listrow">
           <div className="grow"><div className="name">Safety check</div><div className="sub">{clean ? "Nobody is being contacted by two profiles." : `A problem was found (${JSON.stringify(overlap)}). Pause the machine and tell your developer.`}</div></div>

@@ -63,7 +63,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
   const link = (i: Item) => {
     const n = count(i.badge);
     return (
-      <Link key={i.href} href={i.href} className={"nav" + (on(i.href) ? " active" : "")} aria-current={on(i.href) ? "page" : undefined} title={i.label} onClick={() => setMobile(false)}>
+      <Link key={i.href} href={i.href} className={"nav" + (on(i.href) ? " active" : "")} aria-current={on(i.href) ? "page" : undefined} onClick={() => setMobile(false)}>
         <span className="ico"><Icon name={i.icon} />{n > 0 ? <span className="icodot" /> : null}</span>
         <span className="navtext">{i.label}{n > 0 ? <span className={"navbadge" + (i.badge === "replies" ? " hot" : "")}>{n}</span> : null}</span>
       </Link>
@@ -79,7 +79,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
         <div className="navlabel">YOUR PROFILES</div>
         {profiles.length === 0 && <Link href="/profiles" className="nav" onClick={() => setMobile(false)}><span className="ico"><Icon name="profiles" /></span><span className="navtext">Add your first profile</span></Link>}
         {profiles.map((p) => (
-          <Link key={p.slug} href={`/profiles/${p.slug}`} className={"nav prof" + (path === `/profiles/${p.slug}` ? " active" : "")} title={`${p.name}: ${p.text}`} onClick={() => setMobile(false)}>
+          <Link key={p.slug} href={`/profiles/${p.slug}`} className={"nav prof" + (path === `/profiles/${p.slug}` ? " active" : "")} onClick={() => setMobile(false)}>
             <span className="ico"><span className="profav">{initials(p.name)}<i className={"statusdot " + p.tone} /></span></span>
             <span className="navtext"><span className="profname">{p.name}</span>{p.replies > 0 ? <span className="navbadge hot">{p.replies}</span> : null}</span>
           </Link>
@@ -88,7 +88,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
         <div className="navlabel">MANAGE</div>
         {MANAGE.map(link)}
 
-        <Link href="/settings" className="autochip" title="Change in Settings" onClick={() => setMobile(false)}>
+        <Link href="/settings" className="autochip" onClick={() => setMobile(false)}>
           <i className={"statusdot " + (auto ? "ok" : "warn")} />
           <span className="autotext"><b>{auto ? "Auto-approve is on" : "Auto-approve is off"}</b><small>{auto ? "The machine approves its own work" : "You approve everything"}</small></span>
         </Link>

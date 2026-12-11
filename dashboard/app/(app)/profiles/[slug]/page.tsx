@@ -6,6 +6,7 @@ import { scoreAdvice } from "../../../../lib/advice.mjs";
 import { POST_STATUS, SCORE_PARTS } from "../../../../lib/labels";
 import { Avatar, Metric, Pill, SectionHead } from "../../../components/bits";
 import PlanEditor from "../../../components/PlanEditor";
+import DeleteProfile from "../../../components/DeleteProfile";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,8 @@ export default async function ProfileDetail({ params }: { params: { slug: string
           </Link>
         ))}
       </div>
+
+      <DeleteProfile slug={p.slug} name={p.name} />
     </>
   );
 }
