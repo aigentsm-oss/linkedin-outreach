@@ -73,9 +73,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
   return (
     <div className="app">
       <aside className={"sidebar" + (!sideOpen ? " hidden" : "") + (mobile ? " open" : "")} aria-label="Main menu">
-        <div className="brand"><div className="brandmark">F</div><div className="brandcopy"><div className="brandname">Fleet Control</div><div className="brandsub">Outreach workspace</div></div></div>
-
-        <div className="navlabel">WORKSPACE</div>
+        <div className="navlabel" style={{ paddingTop: 4 }}>WORKSPACE</div>
         {WORKSPACE.map(link)}
 
         <div className="navlabel">YOUR PROFILES</div>

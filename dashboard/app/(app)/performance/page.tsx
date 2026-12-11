@@ -35,7 +35,7 @@ export default async function Performance() {
   const t = k.totals;
   return (
     <>
-      <SectionHead title="Performance" desc="How your outreach is doing, where results come from, and what each profile can do next." />
+      <SectionHead desc="How your outreach is doing, where results come from, and what each profile can do next." />
       <div className="grid metrics">
         <Metric label="Requests sent" value={t.invited} foot={`${t.claimed} people picked in total`} />
         <Metric label="Said yes" value={rate(t.accept_rate)} foot={`${t.connected} accepted`} />

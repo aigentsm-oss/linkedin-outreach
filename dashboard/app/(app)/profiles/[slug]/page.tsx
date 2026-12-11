@@ -23,7 +23,10 @@ export default async function ProfileDetail({ params }: { params: { slug: string
   return (
     <>
       <SectionHead title={p.name} desc={`${p.sells || "No description yet."}${p.audience ? ` For ${p.audience}.` : ""}`}>
-        <Link href="/profiles" className="btn">Back to profiles</Link>
+        <div className="toolbar" style={{ margin: 0 }}>
+          <Link href="/accounts" className="btn">Accounts</Link>
+          <Link href="/profiles" className="btn">Back to profiles</Link>
+        </div>
       </SectionHead>
       <div className="grid metrics">
         <Metric label="Profile strength" value={p.score ?? "–"} foot={`${p.outreach_unlock} needed to start reaching out`} />
@@ -37,7 +40,9 @@ export default async function ProfileDetail({ params }: { params: { slug: string
           <div className="cardtitle">Profile strength</div>
           <div className="activityline"><span>{p.score == null ? "Not checked yet" : `${p.score} of 100 points`}</span><b>{p.outreach_unlock} to start</b></div>
           <div className="progress"><span style={{ width: `${pct}%` }} /></div>
-          <div className="sub" style={{ margin: "12px 0 8px" }}>{advice.text}</div>
+          <div className="sub" style={{ margin: "12px 0 8px" }}>
+            {p.score == null ? "Not checked yet. Run /li-fleet-onboard or li-fleet-scan with this profile signed in to score it out of 100." : advice.text}
+          </div>
           {advice.gaps.map((g: any) => <div className="checklist" key={g.key}>• <span><b>{g.label}</b> (up to {g.gain} more points{g.checked ? "" : ", not checked yet"}): {g.tip}</span></div>)}
         </div>
         <div className="card">

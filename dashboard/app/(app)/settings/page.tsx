@@ -11,7 +11,7 @@ export default async function Settings() {
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
-      <SectionHead title="Settings" desc="How much the machine does on its own, and the rules it always follows." />
+      <SectionHead desc="How much the machine does on its own, and the rules it always follows." />
       <div className="card" style={{ marginBottom: 15 }}>
         <div className="listrow">
           <div className="grow"><div className="name">Let the machine approve its own work</div><div className="sub">Its posts and messages go out after its safety checks pass: no repeats, no blanks, daily limits kept. Turn this off and everything waits for your OK.</div></div>

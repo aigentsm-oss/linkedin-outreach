@@ -24,6 +24,15 @@ const arrLit = (a) => "{" + a.map((t) => '"' + String(t).replace(/(["\\])/g, "\\
 
 // ---------- normalisation ----------
 
+export function cleanLinkedinProfileUrl(raw) {
+  let u = String(raw || "").trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u) && /^(www\.|[a-z]{2}\.)?linkedin\.com\/in\//i.test(u)) u = "https://" + u;
+  u = u.replace(/^http:\/\//i, "https://");
+  const m = u.match(/^https:\/\/(?:www\.|[a-z]{2}\.)?linkedin\.com\/in\/([A-Za-z0-9%_-]+)\/?(?:[?#].*)?$/i);
+  return m ? `https://www.linkedin.com/in/${m[1]}` : "";
+}
+
 export function normUrl(raw) {
   let u = String(raw || "").trim().toLowerCase();
   if (!u) return null;
@@ -644,7 +653,13 @@ function cardProblems(voice, st) {
 
 export async function getCard(slug) {
   const p = await getProfile(slug);
-  return { slug: p.slug, name: p.name, voice: p.voice || "", strategy: p.strategy || {}, card_status: p.card_status, problems: cardProblems(p.voice, cleanStrategy(p.strategy || {})) };
+  const raw = p.strategy || {};
+  const st = cleanStrategy({
+    ...raw,
+    sells: raw.sells || p.sells || "",
+    wants: Array.isArray(raw.wants) && raw.wants.length ? raw.wants : p.audience ? [p.audience] : [],
+  });
+  return { slug: p.slug, name: p.name, voice: p.voice || "", strategy: st, card_status: p.card_status, problems: cardProblems(p.voice, st) };
 }
 
 /** Worker door: writes a DRAFT card after reading the sender's own LinkedIn and BNI profile. It cannot overwrite an approved card. */
@@ -890,23 +905,23 @@ export async function notifications(limit = 50) {
        FROM replies r JOIN prospects pr ON pr.id=r.prospect_id JOIN profiles p ON p.id=r.profile_id
       WHERE r.status IN ('awaiting_human','failed') ORDER BY r.created_at DESC LIMIT 30`);
   for (const r of rep)
-    out.push({ kind: r.status === "failed" ? "reply_failed" : "reply_waiting", at: r.at, href: `/lead/${r.prospect_id}`, reply_id: r.id,
+    out.push({ kind: r.status === "failed" ? "reply_failed" : "reply_waiting", at: r.at, href: `/inbox?lead=${r.prospect_id}`, reply_id: r.id,
       text: r.status === "failed" ? `Sending your reply to ${r.name || "a prospect"} failed: ${r.fail_note || "no reason given"}` : `${r.name || "A prospect"} replied to ${r.sender}. Your answer is waiting.`,
       preview: r.inbound_text });
   const acc = await query(
     `SELECT pr.id, pr.name, pr.connected_at AS at, p.name AS sender FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
       WHERE pr.connected_at >= now() - interval '3 days' ORDER BY pr.connected_at DESC LIMIT 20`);
-  for (const a of acc) out.push({ kind: "accepted", at: a.at, href: `/lead/${a.id}`, text: `${a.name || "Someone"} accepted ${a.sender}'s request.` });
+  for (const a of acc) out.push({ kind: "accepted", at: a.at, href: `/inbox?lead=${a.id}`, text: `${a.name || "Someone"} accepted ${a.sender}'s request.` });
   const sign = await query(
     `SELECT p.name, a.provider, COALESCE(a.last_checked_at, a.requested_at, now()) AS at, a.note
        FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='needs_signin'`);
-  for (const s of sign) out.push({ kind: "signin_needed", at: s.at, href: "/connect", text: `${s.name}: sign in to ${s.provider === "bni" ? "BNI" : "LinkedIn"} in the Claude browser. ${s.note || ""}`.trim() });
+  for (const s of sign) out.push({ kind: "signin_needed", at: s.at, href: "/accounts", text: `${s.name}: sign in to ${s.provider === "bni" ? "BNI" : "LinkedIn"} in the Claude browser. ${s.note || ""}`.trim() });
   const blocked = await query(
     `SELECT e.at, COALESCE(p.name,'') AS sender, e.detail->>'note' AS note FROM events e LEFT JOIN profiles p ON p.id=e.profile_id
       WHERE e.kind='outreach_blocked' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
-  for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/activity", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
+  for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
   const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
-  for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/card/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
   out.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
   return out.slice(0, limit);
 }
@@ -1015,9 +1030,8 @@ const UI = {
   // The owner gives the LinkedIn profile and (optionally) the BNI details. No passwords are ever collected:
   // signing in stays in the owner's own browser. Claude's scheduled worker picks up 'requested' profiles.
   async onboard_profile(b) {
-    const li = String(b.linkedin_url || "").trim();
-    const m = li.match(/^https:\/\/(www\.)?linkedin\.com\/in\/([A-Za-z0-9%_-]+)\/?/i);
-    if (!m) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
+    const li = cleanLinkedinProfileUrl(b.linkedin_url);
+    if (!li) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
     const name = String(b.name || "").trim();
     if (name.length < 2) throw new FleetError("Enter the name as it appears on LinkedIn", 422);
     const bniUrl = String(b.bni_url || "").trim();
@@ -1039,8 +1053,9 @@ const UI = {
     const p = await getProfile(b.slug);
     const provider = String(b.provider || "");
     if (!PROVIDERS.includes(provider)) throw new FleetError("provider must be linkedin|bni", 422);
-    const url = String(b.account_url || "").trim() || (provider === "linkedin" ? p.linkedin_url : p.bni_url) || "";
-    if (provider === "linkedin" && !/^https:\/\/(www\.)?linkedin\.com\/in\//i.test(url)) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
+    const rawUrl = String(b.account_url ?? "").trim() || (provider === "linkedin" ? p.linkedin_url : p.bni_url) || "";
+    const url = provider === "linkedin" ? cleanLinkedinProfileUrl(rawUrl) : rawUrl;
+    if (provider === "linkedin" && !url) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
     if (provider === "bni" && url && !/^https:\/\//i.test(url)) throw new FleetError("The BNI link must start with https://", 422);
     await query(
       `INSERT INTO connected_accounts (profile_id,provider,status,account_url,requested_at) VALUES ($1,$2,'pending',$3,now())
@@ -1107,6 +1122,25 @@ const UI = {
     await query("UPDATE connected_accounts SET status='not_connected', note='' WHERE profile_id=$1 AND provider=$2", [p.id, b.provider]);
     await log(p.id, "account_disconnected", { provider: b.provider });
     return { ok: true };
+  },
+  async confirm_account(b) {
+    const p = await getProfile(b.slug);
+    const provider = String(b.provider || "");
+    if (!PROVIDERS.includes(provider)) throw new FleetError("provider must be linkedin|bni", 422);
+    const rawUrl = String(b.account_url ?? "").trim() || (provider === "linkedin" ? p.linkedin_url : p.bni_url) || "";
+    const url = provider === "linkedin" ? cleanLinkedinProfileUrl(rawUrl) : rawUrl;
+    if (provider === "linkedin" && !url) throw new FleetError("Enter the LinkedIn profile link, like https://www.linkedin.com/in/your-name", 422);
+    if (provider === "bni" && url && !/^https:\/\//i.test(url)) throw new FleetError("The BNI link must start with https://", 422);
+    await query(
+      `INSERT INTO connected_accounts (profile_id,provider,status,account_url,note,last_checked_at)
+       VALUES ($1,$2,'connected',$3,'Confirmed in dashboard',now())
+       ON CONFLICT (profile_id,provider) DO UPDATE SET status='connected', account_url=COALESCE($3, connected_accounts.account_url), note='Confirmed in dashboard', last_checked_at=now()`,
+      [p.id, provider, url || null]
+    );
+    if (provider === "linkedin") await query("UPDATE profiles SET linkedin_url=$2, onboarding='active' WHERE id=$1", [p.id, url]);
+    if (provider === "bni") await query("UPDATE profiles SET bni_member=true, bni_url=COALESCE($2,bni_url) WHERE id=$1", [p.id, url || null]);
+    await log(p.id, "account_confirmed", { provider });
+    return { ok: true, status: "connected" };
   },
   async set_auto_approve(b) {
     const v = b.on ? "on" : "off";

@@ -30,10 +30,10 @@ export function Bar({ label, value, max }: { label: string; value: number; max: 
   );
 }
 
-export function SectionHead({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
+export function SectionHead({ title, desc, children }: { title?: string; desc?: string; children?: ReactNode }) {
   return (
     <div className="sectionhead">
-      <div><div className="h2">{title}</div>{desc ? <div className="desc">{desc}</div> : null}</div>
+      <div>{title ? <div className="h2">{title}</div> : null}{desc ? <div className="desc" style={title ? undefined : { marginTop: 0 }}>{desc}</div> : null}</div>
       {children}
     </div>
   );

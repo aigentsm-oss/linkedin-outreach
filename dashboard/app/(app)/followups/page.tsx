@@ -14,7 +14,7 @@ export default async function FollowUps() {
   const total = groups.reduce((n, g) => n + g.due.length, 0);
   return (
     <>
-      <SectionHead title="Follow-ups" desc="Messages that are due next. The machine writes them for you to approve; nothing here needs typing from you.">
+      <SectionHead desc="Messages that are due next. The machine writes them for you to approve; nothing here needs typing from you.">
         <Pill tone={total ? "amber" : "green"}>{total ? `${total} due` : "Nothing due"}</Pill>
       </SectionHead>
       {total === 0 && (

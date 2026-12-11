@@ -1,4 +1,6 @@
 "use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useAct } from "./act";
 import { Avatar, Pill } from "./bits";
 
@@ -11,19 +13,110 @@ const LABEL: Record<string, { text: string; tone: "" | "green" | "amber" | "red"
 
 function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linkedin" | "bni"; a: any; url?: string | null; hint?: string }) {
   const { run, err, busy } = useAct();
+  const [draftUrl, setDraftUrl] = useState(url || "");
+  const [editing, setEditing] = useState(provider === "linkedin" && !url);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setDraftUrl(url || "");
+    if (provider === "linkedin" && !url) setEditing(true);
+  }, [url, provider]);
+
   const s = LABEL[a.status] || LABEL.not_connected;
+  const connectUrl = editing ? draftUrl.trim() : (url || draftUrl).trim();
+  const signInUrl = provider === "linkedin" ? "https://www.linkedin.com/login" : (url || "");
+
+  async function submit(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const res = await run("connect_account", { slug, provider, account_url: connectUrl });
+    if (res?.ok) setEditing(false);
+  }
+
+  async function confirm() {
+    const res = await run("confirm_account", { slug, provider, account_url: connectUrl });
+    if (res?.ok) setEditing(false);
+  }
+
+  async function disconnect() {
+    const logoutWin = provider === "linkedin" ? window.open("", "_blank") : null;
+    if (logoutWin) logoutWin.opener = null;
+    const res = await run("disconnect_account", { slug, provider });
+    if (res?.ok && logoutWin) {
+      logoutWin.location.href = "https://www.linkedin.com/m/logout/";
+    } else if (logoutWin) {
+      logoutWin.close();
+    }
+  }
+
+  async function copySignIn() {
+    const target = signInUrl || url || "";
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {}
+  }
+
   return (
-    <div className="listrow">
-      <div className="grow">
-        <div className="name">{provider === "linkedin" ? "LinkedIn" : "BNI"}</div>
-        {url ? <div className="sub"><a href={url} target="_blank" rel="noreferrer noopener">{url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></div> : null}
-        {hint ? <div className="sub">{hint}</div> : null}
-        {a.note ? <div className="sub">{a.note}</div> : null}
-        {err ? <div className="err">{err}</div> : null}
+    <div className="listrow" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 11, flexWrap: "wrap" }}>
+        <div className="grow">
+          <div className="name">{provider === "linkedin" ? "LinkedIn" : "BNI"}</div>
+          {url && !editing ? (
+            <div className="sub">
+              <a href={url} target="_blank" rel="noreferrer noopener">{url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a>
+              {" · "}
+              <button type="button" onClick={() => setEditing(true)} style={{ border: 0, background: "none", padding: 0, color: "var(--accent)", fontSize: "inherit", textDecoration: "underline" }}>Edit link</button>
+            </div>
+          ) : null}
+          {!url && !editing && provider === "bni" ? (
+            <div className="sub">
+              {hint ? `${hint} · ` : ""}
+              <button type="button" onClick={() => setEditing(true)} style={{ border: 0, background: "none", padding: 0, color: "var(--accent)", fontSize: "inherit", textDecoration: "underline" }}>Add BNI link</button>
+            </div>
+          ) : null}
+          {url && hint ? <div className="sub">{hint}</div> : null}
+          {a.note ? <div className="sub">{a.note}</div> : null}
+        </div>
+        <Pill tone={s.tone}>{s.text}</Pill>
+        {(a.status === "pending" || a.status === "needs_signin") ? (
+          <>
+            {signInUrl ? <a className="btn" href={signInUrl} target="_blank" rel="noreferrer noopener" title="Right-click and choose Open link in incognito window">Sign-in link</a> : null}
+            {signInUrl ? <button type="button" className="btn" onClick={copySignIn}>{copied ? "Copied" : "Copy link"}</button> : null}
+            <button className="btn primary" disabled={busy} onClick={confirm}>Mark connected</button>
+          </>
+        ) : (
+          <button className="btn primary" disabled={busy} onClick={() => submit()}>
+            {a.status === "connected" ? "Check again" : "Connect"}
+          </button>
+        )}
+        {a.status !== "not_connected" && (
+          <button className="btn" disabled={busy} onClick={disconnect}>Disconnect</button>
+        )}
       </div>
-      <Pill tone={s.tone}>{s.text}</Pill>
-      <button className="btn primary" disabled={busy || a.status === "pending"} onClick={() => run("connect_account", { slug, provider, account_url: url })}>{a.status === "connected" ? "Check again" : "Connect"}</button>
-      {a.status !== "not_connected" && <button className="btn" disabled={busy} onClick={() => run("disconnect_account", { slug, provider })}>Disconnect</button>}
+      {(a.status === "pending" || a.status === "needs_signin") && provider === "linkedin" && (
+        <div className="sub" style={{ marginTop: 0 }}>
+          Normal tabs share one LinkedIn account. Right-click <b>Sign-in link</b> → <b>Open link in incognito window</b> (or paste into a separate Chrome/Edge profile for this person), sign in, then click <b>Mark connected</b>.
+        </div>
+      )}
+      {editing && (
+        <form noValidate onSubmit={submit} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            className="field"
+            type="text"
+            inputMode="url"
+            value={draftUrl}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            placeholder={provider === "linkedin" ? "https://www.linkedin.com/in/your-name" : "https://... (optional BNI profile link)"}
+            aria-label={provider === "linkedin" ? "LinkedIn profile link" : "BNI profile link"}
+          />
+          {url && (
+            <button type="button" className="btn" onClick={() => { setDraftUrl(url); setEditing(false); }}>Cancel</button>
+          )}
+        </form>
+      )}
+      {err ? <div className="err" style={{ marginTop: 0 }}>{err}</div> : null}
     </div>
   );
 }
@@ -32,13 +125,23 @@ export default function ConnectCards({ senders }: { senders: any[] }) {
   if (senders.length === 0) return <div className="card empty">No profiles yet. Add a profile first.</div>;
   return (
     <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(360px,1fr))" }}>
-      {senders.map((s) => (
-        <div className="card" key={s.slug}>
-          <div className="listrow" style={{ paddingTop: 0 }}><Avatar name={s.name} /><div className="grow"><div className="name">{s.name}</div><div className="sub">Profile strength {s.score ?? "not checked"} · outreach {s.score != null && s.score >= s.outreach_unlock ? "unlocked" : "locked"}</div></div></div>
-          <Row slug={s.slug} provider="linkedin" a={s.linkedin} url={s.linkedin_url} />
-          <Row slug={s.slug} provider="bni" a={s.bni} url={s.bni_url} hint={s.bni_member ? (s.chapter ? `BNI member, chapter ${s.chapter}` : "BNI member") : "Not a BNI member yet"} />
-        </div>
-      ))}
+      {senders.map((s) => {
+        const unlocked = s.score != null && s.score >= s.outreach_unlock;
+        return (
+          <div className="card" key={s.slug}>
+            <div className="listrow" style={{ paddingTop: 0 }}>
+              <Avatar name={s.name} />
+              <div className="grow">
+                <div className="name">{s.name}</div>
+                <div className="sub">Profile strength {s.score ?? "not checked"} · outreach {unlocked ? "unlocked" : `locked (needs ${s.outreach_unlock})`}</div>
+              </div>
+              <Link href={`/profiles/${s.slug}`} className="btn">Voice &amp; plan</Link>
+            </div>
+            <Row slug={s.slug} provider="linkedin" a={s.linkedin} url={s.linkedin_url} />
+            <Row slug={s.slug} provider="bni" a={s.bni} url={s.bni_url} hint={s.bni_member ? (s.chapter ? `BNI member, chapter ${s.chapter}` : "BNI member") : "Not a BNI member yet"} />
+          </div>
+        );
+      })}
     </div>
   );
 }

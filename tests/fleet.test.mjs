@@ -507,3 +507,37 @@ test("strategy card: worker drafts, owner edits and approves, every gap category
   await U("card_update", { slug: "a", voice, strategy: { ...strategy, angle_map: { Healthcare: "x", Logistics: "y" } } });
   assert.equal((await getCard("a")).card_status, "draft", "an owner edit sends the card back to draft");
 });
+
+test("account URL normalization and notification routes", async () => {
+  const { cleanLinkedinProfileUrl, notifications, accountsOverview } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal(cleanLinkedinProfileUrl("linkedin.com/in/victor-doom/"), "https://www.linkedin.com/in/victor-doom");
+  assert.equal(cleanLinkedinProfileUrl("http://in.linkedin.com/in/victor-doom?trk=1"), "https://www.linkedin.com/in/victor-doom");
+  assert.equal(cleanLinkedinProfileUrl("https://www.linkedin.com/in/"), "");
+  assert.equal(cleanLinkedinProfileUrl("https://www.linkedin.com/company/acme"), "");
+
+  await mkProfile("v", "Victor", ["x"]);
+  await reject(U("connect_account", { slug: "v", provider: "linkedin", account_url: "" }), /LinkedIn profile link/);
+  await U("connect_account", { slug: "v", provider: "linkedin", account_url: "linkedin.com/in/victor-doom/" });
+  const ov = await accountsOverview();
+  assert.equal(ov[0].linkedin_url, "https://www.linkedin.com/in/victor-doom");
+  assert.equal(ov[0].linkedin.status, "pending");
+
+  await F("account_status", { slug: "v", provider: "linkedin", status: "needs_signin", note: "sign in" });
+  const voice = "Short sentences. Opens with a number. Never says synergy. Writes like a person explaining to a friend.";
+  await F("card_save", { slug: "v", voice, strategy: { sells: "AI", wants: ["Clinics"], gap_categories: ["Healthcare"], angle_map: { Healthcare: "Cuts admin" } } });
+  const notes = await notifications();
+  assert.equal(notes.find((n) => n.kind === "signin_needed").href, "/accounts");
+  assert.equal(notes.find((n) => n.kind === "card_draft").href, "/profiles/v");
+
+  await reject(F("confirm_account", { slug: "v", provider: "linkedin" }), /unknown action/);
+  await U("onboard_profile", { name: "Subhajit Test", linkedin_url: "linkedin.com/in/subhajit-test/", sells: "AI tools", audience: "Small clinics" });
+  const card = await (await import("../dashboard/lib/fleet.mjs")).getCard("subhajit");
+  assert.equal(card.strategy.sells, "AI tools");
+  assert.deepEqual(card.strategy.wants, ["Small clinics"]);
+
+  await U("connect_account", { slug: "subhajit", provider: "linkedin" });
+  await U("confirm_account", { slug: "subhajit", provider: "linkedin" });
+  const after = (await accountsOverview()).find((x) => x.slug === "subhajit");
+  assert.equal(after.linkedin.status, "connected");
+  assert.equal((await query("SELECT onboarding FROM profiles WHERE slug='subhajit'"))[0].onboarding, "active");
+});

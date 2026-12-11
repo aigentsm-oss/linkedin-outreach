@@ -15,7 +15,7 @@ export default async function Profiles() {
   const acc: Record<string, any> = Object.fromEntries(accounts.map((a) => [a.slug, a]));
   return (
     <>
-      <SectionHead title="Profiles" desc="Each profile has its own people, plan and voice. Add as many as you need.">
+      <SectionHead desc="Each profile has its own people, plan and voice. Add as many as you need.">
         <AddProfileModal />
       </SectionHead>
       {k.senders.length === 0 && <div className="card empty">No profiles yet. Press Add profile to start.</div>}

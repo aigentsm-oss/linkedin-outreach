@@ -11,7 +11,7 @@ export default async function Approvals() {
   const names: Record<string, string> = Object.fromEntries(rows.map((r) => [r.slug, r.name]));
   return (
     <>
-      <SectionHead title="Approvals" desc="Nothing goes out until it is approved here, unless you turned on auto-approve in Settings.">
+      <SectionHead desc="Nothing goes out until it is approved here, unless you turned on auto-approve in Settings.">
         <Pill tone="amber">{pending.length} {pending.length === 1 ? "item" : "items"} waiting for you</Pill>
       </SectionHead>
       <div className="grid metrics">

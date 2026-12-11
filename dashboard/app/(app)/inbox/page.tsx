@@ -29,7 +29,7 @@ export default async function Inbox({ searchParams }: { searchParams: { lead?: s
 
   return (
     <>
-      <SectionHead title="Conversations" desc="Read what people wrote and write your own replies. The machine writes the notes and follow-ups.">
+      <SectionHead desc="Read what people wrote and write your own replies. The machine writes the notes and follow-ups.">
         <Pill tone="blue">You write every reply</Pill>
       </SectionHead>
       <div className="card inbox">
