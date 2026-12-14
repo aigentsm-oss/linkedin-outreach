@@ -663,3 +663,21 @@ test("team: workers report runs, the Team page shows each sender's state, the po
   assert.ok(n.some((x) => x.kind === "pool_low"), "low pool raises a notification");
   assert.ok(n.some((x) => x.kind === "roster_needed"), "few BNI people left asks for a roster");
 });
+
+test("profile settings: the score needed to start can be lowered per profile; workspace owner name and city are saved", async () => {
+  const { workspaceInfo, ownerProfiles } = await import("../dashboard/lib/fleet.mjs");
+  await F("profile_upsert", { slug: "a", name: "A", themes: ["x"] });
+  await F("audit_record", { slug: "a", score: 60 });
+  await load(2);
+  await reject(F("claim", { slug: "a", n: 1 }), /locked/);
+  await reject(U("set_profile_limits", { slug: "a", daily_invite_cap: 10, weekly_post_target: 4, outreach_unlock: 101 }), /between 0 and 100/);
+  await U("set_profile_limits", { slug: "a", daily_invite_cap: 10, weekly_post_target: 4, outreach_unlock: 55 });
+  assert.equal((await ownerProfiles())[0].outreach_unlock, 55);
+  assert.equal((await F("claim", { slug: "a", n: 1 })).claimed.length, 1, "a score above the lowered gate now unlocks outreach");
+  await U("set_profile_limits", { slug: "a", daily_invite_cap: 8, weekly_post_target: 4 });
+  assert.equal((await ownerProfiles())[0].outreach_unlock, 55, "leaving the score out keeps it");
+
+  assert.deepEqual(await workspaceInfo(), { name: "", city: "" });
+  await U("set_workspace", { name: "  Subhajit ", city: "Kolkata" });
+  assert.deepEqual(await workspaceInfo(), { name: "Subhajit", city: "Kolkata" });
+});

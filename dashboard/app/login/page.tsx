@@ -77,7 +77,7 @@ export default function SignIn() {
             </button>
           </form>
 
-          <div className="signin-foot">Protected dashboard · Fleet Control</div>
+          <div className="signin-foot">Protected dashboard · Orbit</div>
         </div>
       </main>
     </div>

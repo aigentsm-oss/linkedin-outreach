@@ -265,7 +265,11 @@ Team, shared pool and owner controls. All on `dev`; `main` is untouched. Not yet
 - **Reading BNI Connect:** off by default and switched on per sender by the owner. Metered per day by the server (`bni_budget`), and rows are added with `pool_add`.
 - **Skills:** new `li-fleet-pool`, `li-fleet-orchestrate`, `li-fleet-review`. The accounts page says "Waiting for Claude to pick this up" while a connection is pending.
 - Passwords are still never typed by Claude or stored; each sender signs in by hand once in their own browser profile.
-- 33 tests pass.
+- **Renamed** the dashboard from "Fleet Control" to **Orbit**.
+- **Replies: Manual or Automatic**, one switch on Conversations and Settings. Automatic sends a reply on LinkedIn the moment you save it; Manual keeps it waiting. You always write the words.
+- **Per-profile settings** on each profile's page: requests a day (1 to 20), posts a week, the score needed to start (lowerable), and the BNI Connect reading switch. Settings keeps the workspace-wide items and an owner name and city.
+- **Accounts** page is compact, with `?` hover tips instead of four large cards.
+- 34 tests pass.
 
 ### 2026-12-10 (dev branch)
 

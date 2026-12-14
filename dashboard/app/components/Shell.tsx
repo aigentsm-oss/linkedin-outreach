@@ -103,7 +103,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
         <header className="topbar">
           <div className="top-left">
             <button className="hamb" onClick={toggleMenu} title="Show or hide the menu" aria-label="Show or hide the menu"><Icon name="menu" /></button>
-            <div><div className="eyebrow">FLEET CONTROL / {title.toUpperCase()}</div><h1 className="pagetitle">{title}</h1></div>
+            <div><div className="eyebrow">ORBIT / {title.toUpperCase()}</div><h1 className="pagetitle">{title}</h1></div>
           </div>
           <div className="topright">
             <div className="notice">

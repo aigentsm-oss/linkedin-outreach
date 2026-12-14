@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
-import { conversations, leadDetail, replyRows } from "../../../lib/fleet.mjs";
+import { conversations, leadDetail, replyRows, repliesOn } from "../../../lib/fleet.mjs";
+import ReplyModeToggle from "../../components/ReplyModeToggle";
 import { Avatar, Pill, SectionHead, StatusPill, fmtTime } from "../../components/bits";
 import Composer from "../../components/Composer";
 import PersonActions from "../../components/PersonActions";
@@ -11,7 +12,7 @@ const KIND: Record<string, string> = { invite: "Connection note", dm1: "First me
 
 export default async function Inbox({ searchParams }: { searchParams: { lead?: string } }) {
   requireSession();
-  const list: any[] = await conversations(100);
+  const [list, auto]: [any[], boolean] = await Promise.all([conversations(100), repliesOn()]);
   const sel = list.find((c) => String(c.id) === searchParams.lead) || list[0];
   let msgs: any[] = [], boxes: any[] = [], lead: any = null;
   if (sel) {
@@ -30,7 +31,7 @@ export default async function Inbox({ searchParams }: { searchParams: { lead?: s
   return (
     <>
       <SectionHead desc="Read what people wrote and write your own replies. The machine writes the notes and follow-ups.">
-        <Pill tone="blue">You write every reply</Pill>
+        <ReplyModeToggle auto={auto} />
       </SectionHead>
       <div className="card inbox">
         <div className="threadlist">
@@ -64,7 +65,7 @@ export default async function Inbox({ searchParams }: { searchParams: { lead?: s
                   </div>
                 ))}
               </div>
-              <Composer key={open ? open.id + open.status : "none"} reply={open} />
+              <Composer key={open ? open.id + open.status : "none"} reply={open} auto={auto} />
               <div style={{ marginTop: 12 }}><PersonActions id={lead.id} /></div>
             </>
           )}

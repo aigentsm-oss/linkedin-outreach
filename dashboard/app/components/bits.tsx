@@ -10,6 +10,11 @@ export function Pill({ tone = "", children }: { tone?: "" | "green" | "amber" | 
   return <span className={"pill " + tone}>{children}</span>;
 }
 
+/** A small ? that shows its text on hover or keyboard focus. Keeps long explanations out of the page. */
+export function Tip({ text }: { text: string }) {
+  return <span className="tip" tabIndex={0} role="note" aria-label={text} data-tip={text}>?</span>;
+}
+
 export function Metric({ label, value, foot }: { label: string; value: ReactNode; foot?: ReactNode }) {
   return (
     <div className="card">

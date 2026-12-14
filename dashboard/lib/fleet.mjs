@@ -983,9 +983,15 @@ export async function bniReadOn(slug) {
   return r.length > 0 && r[0].value === "on";
 }
 
+/** Who owns this workspace and where they are. Free text, shown on Settings. */
+export async function workspaceInfo() {
+  const v = Object.fromEntries((await query("SELECT key, value FROM settings WHERE key IN ('owner_name','owner_city')")).map((r) => [r.key, r.value]));
+  return { name: v.owner_name || "", city: v.owner_city || "" };
+}
+
 /** Each sender with the limits the owner can change, for the Settings page. */
 export async function ownerProfiles() {
-  const rows = await query("SELECT slug, name, daily_invite_cap, weekly_post_target FROM profiles ORDER BY id");
+  const rows = await query("SELECT slug, name, daily_invite_cap, weekly_post_target, outreach_unlock FROM profiles ORDER BY id");
   const on = new Set((await query("SELECT key FROM settings WHERE key LIKE 'bni_read:%' AND value='on'")).map((r) => r.key.slice("bni_read:".length)));
   return rows.map((r) => ({ ...r, bni_read: on.has(r.slug) }));
 }
@@ -1276,8 +1282,15 @@ const UI = {
     const cap = parseInt(b.daily_invite_cap, 10), wk = parseInt(b.weekly_post_target, 10);
     if (!Number.isFinite(cap) || cap < 1 || cap > 20) throw new FleetError("daily invites must be between 1 and 20 (20 is the safe LinkedIn maximum)", 422);
     if (!Number.isFinite(wk) || wk < 0 || wk > 21) throw new FleetError("weekly posts must be between 0 and 21", 422);
-    await query("UPDATE profiles SET daily_invite_cap=$2, weekly_post_target=$3 WHERE id=$1", [p.id, cap, wk]);
+    const unlock = b.outreach_unlock == null ? p.outreach_unlock : parseInt(b.outreach_unlock, 10);
+    if (!Number.isFinite(unlock) || unlock < 0 || unlock > 100) throw new FleetError("score needed to start must be between 0 and 100", 422);
+    await query("UPDATE profiles SET daily_invite_cap=$2, weekly_post_target=$3, outreach_unlock=$4 WHERE id=$1", [p.id, cap, wk, unlock]);
     return { ok: true };
+  },
+  async set_workspace(b) {
+    await setSetting("owner_name", String(b.name || "").trim().slice(0, 80));
+    await setSetting("owner_city", String(b.city || "").trim().slice(0, 80));
+    return { ok: true, ...(await workspaceInfo()) };
   },
   async set_bni_read(b) {
     const p = await getProfile(b.slug);
