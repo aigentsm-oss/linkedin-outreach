@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { callUi } from "./act";
 import { Icon } from "./Shell";
 
+const BLANK = { name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "" };
+
 /** The "Add profile" button and its form. No passwords are asked for.
  *  first: opens by itself once per sign-in session (used when there is no profile yet). side: a menu-style button for the sidebar. */
 export default function AddProfileModal({ first = false, side = false }: { first?: boolean; side?: boolean }) {
@@ -16,12 +18,12 @@ export default function AddProfileModal({ first = false, side = false }: { first
     setReady(true);
     if (first && !sessionStorage.getItem("orbit-first-popup")) { sessionStorage.setItem("orbit-first-popup", "1"); setShow(true); }
   }, [first]);
-  const [f, setF] = useState({ name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "" });
+  const [f, setF] = useState(BLANK);
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   async function save() {
     setBusy(true); setErr("");
-    try { await callUi("onboard_profile", f); setShow(false); router.push("/accounts"); router.refresh(); }
+    try { await callUi("onboard_profile", f); setShow(false); setF(BLANK); router.push("/accounts"); router.refresh(); }
     catch (e: any) { setErr(e.message); }
     setBusy(false);
   }

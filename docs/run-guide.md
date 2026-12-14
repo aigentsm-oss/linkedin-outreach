@@ -65,6 +65,19 @@ Each sender works in their own persistent browser, so five logins never mix. One
 node scripts/browser-profiles.mjs asha tom priya
 ```
 
+### Sign-in windows that connect by themselves
+
+Leave this running in a terminal while you connect profiles (use the address your dashboard runs at):
+
+```powershell
+node scripts/connect-watch.mjs http://127.0.0.1:3000
+```
+
+When you click **Connect** on the Accounts page, it opens a Chrome window that belongs to that profile only
+(`.fleet-work/browser/<slug>`). Sign in there. As soon as the window shows a signed-in page, the account turns **Connected**
+by itself. If the profile is already signed in, it connects in a few seconds. It never types or stores a password.
+LinkedIn is detected from its signed-in pages; BNI counts any BNI page that is not a login page, so check the result.
+
 Use the profile names as shown on the dashboard. Restart Claude Code and approve the new servers. The first run of each server opens a
 visible Chrome window: sign in to LinkedIn (and BNI) once, by hand, in each window. Run one sender at a time at first. The session stays in that folder. No password is typed by Claude or stored.
 When a session expires, the Team page shows "Sign in needed" and you sign in again. Firecrawl (optional) reads public pages only.

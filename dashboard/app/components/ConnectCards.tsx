@@ -6,7 +6,7 @@ import { Avatar, Pill } from "./bits";
 
 const LABEL: Record<string, { text: string; tone: "" | "green" | "amber" | "red" }> = {
   not_connected: { text: "Not connected", tone: "" },
-  pending: { text: "Waiting for Claude to pick this up", tone: "amber" },
+  pending: { text: "Sign in in the window that opens", tone: "amber" },
   connected: { text: "Connected", tone: "green" },
   needs_signin: { text: "Sign in needed", tone: "red" },
 };
@@ -99,7 +99,7 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
       </div>
       {(a.status === "pending" || a.status === "needs_signin") && provider === "linkedin" && (
         <div className="sub" style={{ marginTop: 0 }}>
-          Normal tabs share one LinkedIn account. Right-click <b>Sign-in link</b> → <b>Open link in incognito window</b> (or paste into a separate Chrome/Edge profile for this person), sign in, then click <b>Mark connected</b>.
+          With <b>node scripts/connect-watch.mjs http://127.0.0.1:3000</b> running (use your dashboard&apos;s address), this person&apos;s own Chrome window opens by itself. Sign in there and this turns Connected on its own. No watcher? Open the <b>Sign-in link</b> in a separate Chrome profile, sign in, then click <b>Mark connected</b>.
         </div>
       )}
       {editing && (

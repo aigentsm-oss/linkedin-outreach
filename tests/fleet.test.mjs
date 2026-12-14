@@ -690,3 +690,13 @@ test("browser profiles: one separate folder and one server per sender, bad names
   assert.notEqual(s["playwright-asha"].args.at(-1), s["playwright-tom-2"].args.at(-1));
   assert.throws(() => buildServers("C:\\repo", ["../evil"]), /bad profile name/);
 });
+
+test("connect watcher: signed-in pages are detected, login pages are not; each profile has its own port", async () => {
+  const { signedIn, portFor } = await import("../scripts/connect-watch.mjs");
+  assert.equal(signedIn("linkedin", ["https://www.linkedin.com/feed/"]), true);
+  assert.equal(signedIn("linkedin", ["https://www.linkedin.com/login", "chrome://newtab/"]), false);
+  assert.equal(signedIn("linkedin", ["https://www.linkedin.com/checkpoint/lg/login-submit"]), false);
+  assert.equal(signedIn("bni", ["https://www.bniconnectglobal.com/web/secure/login"]), false);
+  assert.equal(signedIn("bni", ["https://www.bniconnectglobal.com/web/secure/networkHome"]), true);
+  assert.notEqual(portFor("victor"), portFor("baisampayan"));
+});
