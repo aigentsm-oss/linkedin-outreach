@@ -67,7 +67,7 @@ The dashboard shows an **overlap check** that must always read 0.
 
 | Piece | Where |
 | --- | --- |
-| Dashboard and API | Vercel project `linkedin-fleet-dashboard` (https://linkedin-fleet-dashboard.vercel.app) |
+| Dashboard and API | A new Vercel project, created at the next deployment (the old project and address are retired) |
 | Database | Supabase Postgres (transaction pooler, port 6543) |
 | Code | private GitHub repo `linkedin-fleet` |
 | Claude client | `fleet/fleet.py`, reads `.env.fleet` (live URL and token, git-ignored) |
