@@ -50,7 +50,7 @@ const TITLES: Record<string, string> = {
 const fmt = (d: string) => new Date(d).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 
-export default function Shell({ pending, replies, profiles, auto, notes, children }: { pending: number; replies: number; profiles: SideProfile[]; auto: boolean; notes: Note[]; children: ReactNode }) {
+export default function Shell({ pending, replies, profiles, owner, notes, children }: { pending: number; replies: number; profiles: SideProfile[]; owner: string; notes: Note[]; children: ReactNode }) {
   const path = usePathname() || "/";
   const [sideOpen, setSideOpen] = useState(true);
   const [mobile, setMobile] = useState(false);
@@ -74,7 +74,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
 
   return (
     <div className="app">
-      <aside className={"sidebar" + (!sideOpen ? " hidden" : "") + (mobile ? " open" : "")} aria-label="Main menu">
+      <aside className={"sidebar" + (!sideOpen ? " rail" : "") + (mobile ? " open" : "")} aria-label="Main menu">
         <div className="navlabel" style={{ paddingTop: 4 }}>WORKSPACE</div>
         {WORKSPACE.map(link)}
 
@@ -90,12 +90,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
         <div className="navlabel">MANAGE</div>
         {MANAGE.map(link)}
 
-        <Link href="/settings" className="autochip" onClick={() => setMobile(false)}>
-          <i className={"statusdot " + (auto ? "ok" : "warn")} />
-          <span className="autotext"><b>{auto ? "Auto-approve is on" : "Auto-approve is off"}</b><small>{auto ? "The machine approves its own work" : "You approve everything"}</small></span>
-        </Link>
-
-        <div className="userbox"><div className="avatar">YO</div><div className="usercopy"><b>You</b><small>Workspace owner</small></div></div>
+        <div className="userbox" title={owner || "Workspace owner"}><div className="avatar">{owner ? initials(owner) : "YO"}</div><div className="usercopy"><b>{owner || "You"}</b><small>Workspace owner</small></div></div>
       </aside>
       {mobile && <div className="scrim" onClick={() => setMobile(false)} />}
 
@@ -118,7 +113,7 @@ export default function Shell({ pending, replies, profiles, auto, notes, childre
                 ))}
               </div>
             </div>
-            <Link href="/settings" className="iconbtn" style={{ display: "grid", placeItems: "center", fontSize: 12, fontWeight: 700 }} aria-label="Settings">YO</Link>
+            <Link href="/settings" className="iconbtn" style={{ display: "grid", placeItems: "center", fontSize: 12, fontWeight: 700 }} aria-label="Settings">{owner ? initials(owner) : "YO"}</Link>
           </div>
         </header>
         {children}
