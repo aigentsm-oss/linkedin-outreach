@@ -1,12 +1,21 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+// @ts-expect-error @types/react-dom is not installed; the portal keeps the pop-up out of the blurred sidebar so it can cover the screen
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { callUi } from "./act";
+import { Icon } from "./Shell";
 
-/** The "Add profile" button and its form. No passwords are asked for. */
-export default function AddProfileModal() {
+/** The "Add profile" button and its form. No passwords are asked for.
+ *  first: opens by itself once per sign-in session (used when there is no profile yet). side: a menu-style button for the sidebar. */
+export default function AddProfileModal({ first = false, side = false }: { first?: boolean; side?: boolean }) {
   const router = useRouter();
   const [show, setShow] = useState(false);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setReady(true);
+    if (first && !sessionStorage.getItem("orbit-first-popup")) { sessionStorage.setItem("orbit-first-popup", "1"); setShow(true); }
+  }, [first]);
   const [f, setF] = useState({ name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "" });
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
@@ -16,12 +25,10 @@ export default function AddProfileModal() {
     catch (e: any) { setErr(e.message); }
     setBusy(false);
   }
-  return (
-    <>
-      <button className="btn primary" onClick={() => setShow(true)}>＋ Add profile</button>
+  const dialog = (
       <div className={"modalbg" + (show ? " show" : "")} role="dialog" aria-modal="true" aria-label="Add a profile">
         <div className="modal">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>Add a profile</h3><button className="btn" onClick={() => setShow(false)} aria-label="Close">✕</button></div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>{first ? "Connect your LinkedIn account and BNI" : "Add a profile"}</h3><button className="btn" onClick={() => setShow(false)} aria-label="Close">✕</button></div>
           <p className="desc">Give the LinkedIn link, and the BNI details if this person is a member. No passwords are asked for.</p>
           <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
             <div><label className="sub" htmlFor="n">Name, as it shows on LinkedIn</label><input id="n" className="field" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
@@ -43,6 +50,13 @@ export default function AddProfileModal() {
           </div>
         </div>
       </div>
+  );
+  return (
+    <>
+      {side
+        ? <button className="nav" onClick={() => setShow(true)}><span className="ico"><Icon name="plus" /></span><span className="navtext">Add profile</span></button>
+        : <button className="btn primary" onClick={() => setShow(true)}>＋ Add profile</button>}
+      {ready ? createPortal(dialog, document.body) : null}
     </>
   );
 }

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import AddProfileModal from "./AddProfileModal";
 
 export type Note = { kind: string; text: string; href: string; at: string; urgent: boolean };
 export type SideProfile = { slug: string; name: string; tone: "ok" | "warn" | "bad"; text: string; replies: number };
@@ -21,6 +22,7 @@ const PATHS: Record<string, ReactNode> = {
   expand: <path d="m13 17 5-5-5-5M6 17l5-5-5-5" />,
   bell: <><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></>,
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  plus: <path d="M12 5v14M5 12h14" />,
 };
 
 export function Icon({ name }: { name: string }) {
@@ -79,13 +81,15 @@ export default function Shell({ pending, replies, profiles, owner, notes, childr
         {WORKSPACE.map(link)}
 
         <div className="navlabel">YOUR PROFILES</div>
-        {profiles.length === 0 && <Link href="/profiles" className="nav" onClick={() => setMobile(false)}><span className="ico"><Icon name="profiles" /></span><span className="navtext">Add your first profile</span></Link>}
+        {profiles.length === 0 && <div className="sub" style={{ padding: "2px 12px" }}>No profile yet.</div>}
         {profiles.map((p) => (
           <Link key={p.slug} href={`/profiles/${p.slug}`} className={"nav prof" + (path === `/profiles/${p.slug}` ? " active" : "")} onClick={() => setMobile(false)}>
             <span className="ico"><span className="profav">{initials(p.name)}<i className={"statusdot " + p.tone} /></span></span>
             <span className="navtext"><span className="profname">{p.name}</span>{p.replies > 0 ? <span className="navbadge hot">{p.replies}</span> : null}</span>
           </Link>
         ))}
+
+        <AddProfileModal side first={profiles.length === 0} />
 
         <div className="navlabel">MANAGE</div>
         {MANAGE.map(link)}
