@@ -31,7 +31,7 @@ function loadEnv() {
   const env = { ...process.env };
   const arg = process.argv[2];
   const local = arg && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(arg);
-  if (local) env.FLEET_API_URL = arg;
+  if (local || /^https:\/\/[^/\s]+\/?$/.test(arg || "")) env.FLEET_API_URL = arg; // a deployed address works too: the watcher always runs on this PC
   for (const f of local ? ["dashboard/.env.local", ".env.fleet"] : [".env.fleet"]) {
     const p = join(ROOT, f);
     if (!existsSync(p)) continue;
