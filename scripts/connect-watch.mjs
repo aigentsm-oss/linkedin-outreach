@@ -3,7 +3,7 @@
 // once the window shows a signed-in page. No password is typed, read or stored here.
 // Usage: node scripts/connect-watch.mjs http://127.0.0.1:3000   (the address your dashboard runs at; leave it running, Ctrl+C to stop)
 //        node scripts/connect-watch.mjs                         (uses FLEET_API_URL from .env.fleet)
-import { existsSync, readFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, renameSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,33 @@ export function sameAccount(expectedUrl, expectedName, got) {
   return words.length >= 2 && words.every((w) => title.includes(" " + w + " "));
 }
 
+/** Clearly somebody else: the addresses differ and the page title shares no word with the profile name.
+ *  Only then is the window reset on its own; a partial match (a short name, a nickname) is left for the owner to decide. */
+export function clearlyDifferent(expectedUrl, expectedName, got) {
+  if (sameAccount(expectedUrl, expectedName, got)) return false;
+  const want = new Set(norm(expectedName).split(" ").filter((w) => w.length > 1));
+  const title = norm(String(got.title || "").replace(/\|\s*linkedin.*$/i, "")).split(" ").filter((w) => w.length > 1);
+  return title.length > 0 && !title.some((w) => want.has(w)) && inSlug(got.url) !== inSlug(expectedUrl);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Closes that profile's Chrome through its own debug port, then moves its folder aside (kept, not deleted) so the next window starts signed out. */
+async function resetProfileBrowser(slug, port) {
+  try {
+    const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+    const ws = new WebSocket(v.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+  } catch { /* the window may already be closed */ }
+  const dir = join(ROOT, ".fleet-work", "browser", slug), aside = join(ROOT, ".fleet-work", "browser-old", `${slug}-${Date.now()}`);
+  for (let i = 0; i < 8; i++) {
+    await sleep(1500);
+    try { mkdirSync(join(ROOT, ".fleet-work", "browser-old"), { recursive: true }); renameSync(dir, aside); return true; } catch { /* Chrome still closing */ }
+  }
+  return false;
+}
+
 /** Opens LinkedIn's own-profile address in a spare tab of the window, reads where it lands, closes the tab. null if it could not tell. */
 async function whoAmI(port) {
   try {
@@ -48,6 +75,8 @@ async function whoAmI(port) {
     return got;
   } catch { return null; }
 }
+
+export const signedOutPage = (raw) => /linkedin\.com\/(login|uas\/|checkpoint|authwall)/i.test(String(raw));
 
 /** One fixed debug port per profile so a second click reuses the same window. */
 export const portFor = (slug) => 9300 + ([...slug].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 600, 7));
@@ -119,7 +148,8 @@ async function main() {
   const tabs = async (port) => { try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === "page").map((t) => t.url); } catch { return null; } };
   const open = new Map(); // "slug|provider" -> started at
   const cooldown = new Map(); // slug -> time before which a failed scan is not retried
-  let scanning = "";
+  let scanning = "", round = 0;
+  const wiped = new Set(); // slugs whose browser was already reset in this run
   console.log("Watching for Connect clicks on", base, "(Ctrl+C to stop)");
   for (;;) {
     try {
@@ -141,6 +171,11 @@ async function main() {
             const who = await whoAmI(port);
             if (!who) continue; // could not tell this time; look again on the next round
             if (!sameAccount(c.account_url || c.linkedin_url, c.name, who)) {
+              if (clearlyDifferent(c.account_url || c.linkedin_url, c.name, who) && !wiped.has(c.slug)) {
+                wiped.add(c.slug); // once per run, so a wrong guess can never loop
+                console.log(`WRONG ACCOUNT for ${c.name}: the window was signed in as ${inSlug(who.url)}. Resetting this profile's browser (old copy kept in .fleet-work/browser-old) and opening a fresh sign-in window.`);
+                if (await resetProfileBrowser(c.slug, port)) { open.delete(key); continue; }
+              }
               await api("account_status", { slug: c.slug, provider: "linkedin", status: "needs_signin", note: `This window is signed in as ${inSlug(who.url)}, not ${c.name}. Sign out in the window, sign in as the right person, then click Connect again.` });
               open.delete(key);
               console.log(`WRONG ACCOUNT for ${c.name}: the window is signed in as ${inSlug(who.url)}. Not connected. Sign out there and sign in as ${c.name}.`);
@@ -155,6 +190,18 @@ async function main() {
         }
       }
       for (const k of [...open.keys()]) if (!pending.some((c) => c.slug + "|" + c.provider === k)) open.delete(k);
+
+      // Every minute: a connected LinkedIn window that now shows a sign-in page was signed out. Say so on the dashboard.
+      if (round++ % 15 === 0) {
+        const { accounts } = await api("connected_accounts");
+        for (const a of accounts.filter((x) => x.provider === "linkedin")) {
+          const urls = await tabs(portFor(a.slug));
+          if (urls && urls.length && !signedIn("linkedin", urls) && urls.some(signedOutPage)) {
+            await api("account_status", { slug: a.slug, provider: "linkedin", status: "needs_signin", note: "Signed out in this profile's window. Click Connect to sign in again." });
+            console.log(`Signed out: ${a.name} (linkedin). Marked Sign in needed.`);
+          }
+        }
+      }
 
       // Connected accounts get their own pages read (voice card + strategy card draft), one profile at a time.
       if (!scanning) {

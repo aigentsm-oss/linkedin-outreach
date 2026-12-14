@@ -726,3 +726,17 @@ test("connect watcher: a leftover login of another person is not marked Connecte
   assert.equal(sameAccount(victor, "Victor Doom", { url: "https://www.linkedin.com/in/baisampayan-dey/", title: "Baisampayan Dey | LinkedIn" }), false, "a different person");
   assert.equal(sameAccount(victor, "Victor", { url: "https://www.linkedin.com/in/ACoAAB/", title: "Victor Smith | LinkedIn" }), false, "one word is not enough to match by title");
 });
+
+test("connect watcher: a clearly different person is reset automatically, a partial match is not; sign-out pages are recognised", async () => {
+  const { clearlyDifferent, signedOutPage } = await import("../scripts/connect-watch.mjs");
+  const v = "https://www.linkedin.com/in/victor-doom-123/";
+  assert.equal(clearlyDifferent(v, "Victor Doom", { url: "https://www.linkedin.com/in/baisampayan-dey/", title: "Baisampayan Dey | LinkedIn" }), true);
+  assert.equal(clearlyDifferent(v, "Victor Doom", { url: "https://www.linkedin.com/in/ACoAAB/", title: "Victor Smith | LinkedIn" }), false, "shares the word Victor: the owner decides");
+  assert.equal(clearlyDifferent(v, "Victor Doom", { url: "https://www.linkedin.com/in/ACoAAB/", title: "" }), false, "an empty title proves nothing");
+  assert.equal(clearlyDifferent(v, "Victor Doom", { url: v, title: "Victor Doom | LinkedIn" }), false, "the right person");
+  assert.equal(signedOutPage("https://www.linkedin.com/login"), true);
+  assert.equal(signedOutPage("https://www.linkedin.com/uas/login?x=1"), true);
+  assert.equal(signedOutPage("https://www.linkedin.com/feed/"), false);
+  const { accounts } = await F("connected_accounts");
+  assert.ok(Array.isArray(accounts));
+});

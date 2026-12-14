@@ -628,6 +628,11 @@ async function accountStatus(b) {
   return { ok: true, provider, status };
 }
 
+/** Accounts the dashboard shows as connected, so the watcher can notice when one is signed out. */
+async function connectedAccounts() {
+  return { accounts: await query("SELECT p.slug, p.name, a.provider FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='connected' ORDER BY p.id") };
+}
+
 /** Senders whose own pages still need reading: connected, and no card yet (or a draft that has not seen their BNI page). */
 async function scanQueue() {
   const rows = await query(
@@ -1177,6 +1182,7 @@ const FLEET = {
   card_save: cardSave,
   pending_connections: pendingConnections,
   scan_queue: scanQueue,
+  connected_accounts: connectedAccounts,
   account_status: accountStatus,
   record_outreach: recordOutreach,
   record_stats: recordStats,
