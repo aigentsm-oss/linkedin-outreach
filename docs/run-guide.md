@@ -112,3 +112,14 @@ When a LinkedIn account turns **Connected**, the same watcher starts a headless 
 that reads that profile's own pages through that profile's own Chrome window and saves a **draft** voice card and strategy card.
 You approve the card on the profile page. When BNI is connected later, it reads the BNI page once more and refreshes the draft.
 It needs the `claude` command and Node on this machine. If a scan fails it retries after 10 minutes and prints the end of the error.
+
+### Always start a sign-in clean (`--fresh`)
+
+```powershell
+node scripts/connect-watch.mjs https://<your-address>.vercel.app --fresh
+```
+
+With `--fresh`, every new **Connect** on a profile with no open window first moves that profile's old browser folder to
+`.fleet-work/browser-old/`, so no earlier Google or LinkedIn login is offered. The cost: pressing **Check again** on a profile
+whose window is closed signs it out, so you sign in again. Without `--fresh`, a wrong person is still caught after sign-in
+and the window is reset once.

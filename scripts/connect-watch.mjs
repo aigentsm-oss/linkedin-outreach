@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
+const FRESH = process.argv.includes("--fresh"); // put it after the address: node scripts/connect-watch.mjs <address> --fresh
 
 /** Is one of the open tab URLs a signed-in page for this provider? Pure, so it can be tested. */
 export function signedIn(provider, urls) {
@@ -54,6 +55,7 @@ async function resetProfileBrowser(slug, port) {
     ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
   } catch { /* the window may already be closed */ }
   const dir = join(ROOT, ".fleet-work", "browser", slug), aside = join(ROOT, ".fleet-work", "browser-old", `${slug}-${Date.now()}`);
+  if (!existsSync(dir)) return true;
   for (let i = 0; i < 8; i++) {
     await sleep(1500);
     try { mkdirSync(join(ROOT, ".fleet-work", "browser-old"), { recursive: true }); renameSync(dir, aside); return true; } catch { /* Chrome still closing */ }
@@ -157,6 +159,8 @@ async function main() {
       for (const c of pending) {
         const key = c.slug + "|" + c.provider, port = portFor(c.slug);
         if (!open.has(key)) {
+          // --fresh: a new Connect with no window open starts from a clean folder, so no old Google or LinkedIn login is offered.
+          if (FRESH && !(await tabs(port))) await resetProfileBrowser(c.slug, port);
           const dir = join(ROOT, ".fleet-work", "browser", c.slug);
           mkdirSync(dir, { recursive: true });
           const url = c.provider === "linkedin" ? "https://www.linkedin.com/login" : (c.account_url || "https://www.bniconnectglobal.com");
