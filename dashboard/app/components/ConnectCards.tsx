@@ -136,6 +136,7 @@ export default function ConnectCards({ senders }: { senders: any[] }) {
               <div className="grow">
                 <div className="name">{s.name}</div>
                 <div className="sub">Profile strength {s.score ?? "not checked"} · outreach {unlocked ? "unlocked" : `locked (needs ${s.outreach_unlock})`}</div>
+                <div className="sub">{s.card_status === "approved" ? "Voice card approved" : s.card_status === "draft" ? "Voice card is a draft: open Voice & plan to approve it" : s.linkedin.status === "connected" ? "Reading this profile now. The draft voice card appears here when it is done." : "Connect LinkedIn to start reading this profile."}</div>
               </div>
               <Link href={`/profiles/${s.slug}`} className="btn">Voice &amp; plan</Link>
             </div>

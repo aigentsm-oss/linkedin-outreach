@@ -46,6 +46,37 @@ function loadEnv() {
 const chromePath = () => [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
   .filter(Boolean).map((b) => join(b, "Google", "Chrome", "Application", "chrome.exe")).find(existsSync);
 
+/** Runs the li-fleet-scan skill for one profile in a headless Claude, attached to that profile's own signed-in Chrome
+ *  window (same debug port the sign-in used). The model defaults to Haiku; set SCAN_MODEL to change it.
+ *  The agent may only drive that browser and call fleet.py; it never types a password. */
+export function scanCommand(slug, base, token, port) {
+  const mcp = JSON.stringify({ mcpServers: { browser: process.platform === "win32"
+    ? { command: "cmd", args: ["/c", "npx", "@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] }
+    : { command: "npx", args: ["@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] } } });
+  const prompt = `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
+    `The account is already connected and its Chrome window is open: use the mcp__browser__ tools, skip step 1 and step 8. ` +
+    `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop.`;
+  return { args: ["-p", prompt, "--model", process.env.SCAN_MODEL || "haiku", "--mcp-config", mcp, "--strict-mcp-config",
+    "--allowedTools", "mcp__browser", "Read", "Write", "Bash(python fleet/fleet.py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
+    env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
+}
+
+function runScan(s, env, base, _chrome) {
+  const { args, env: childEnv } = scanCommand(s.slug, base, env.FLEET_TOKEN, portFor(s.slug));
+  return new Promise((done) => {
+    const p = spawn("claude", args, { cwd: ROOT, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
+    p.on("error", () => done(false));
+    p.on("close", async (code) => {
+      // Success is what the dashboard says, not what the agent says: a draft card must exist now.
+      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "scan_queue" }) }); const j = await r.json(); done(code === 0 && !(j.scan || []).some((x) => x.slug === s.slug)); }
+      catch { done(false); }
+      if (code !== 0) console.error(out.slice(-600));
+    });
+  });
+}
+
 async function main() {
   const env = loadEnv();
   const base = (env.FLEET_API_URL || "").replace(/\/$/, "");
@@ -60,6 +91,8 @@ async function main() {
   };
   const tabs = async (port) => { try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === "page").map((t) => t.url); } catch { return null; } };
   const open = new Map(); // "slug|provider" -> started at
+  const cooldown = new Map(); // slug -> time before which a failed scan is not retried
+  let scanning = "";
   console.log("Watching for Connect clicks on", base, "(Ctrl+C to stop)");
   for (;;) {
     try {
@@ -84,6 +117,21 @@ async function main() {
         }
       }
       for (const k of [...open.keys()]) if (!pending.some((c) => c.slug + "|" + c.provider === k)) open.delete(k);
+
+      // Connected accounts get their own pages read (voice card + strategy card draft), one profile at a time.
+      if (!scanning) {
+        const { scan } = await api("scan_queue");
+        const next = scan.find((s) => !(cooldown.get(s.slug) > Date.now()));
+        if (next) {
+          scanning = next.slug;
+          console.log(`Scanning ${next.name} ...`);
+          runScan(next, env, base, chrome).then((ok) => {
+            console.log(ok ? `Scan finished for ${next.name}. The draft card is on the dashboard.` : `Scan did not finish for ${next.name}; will retry in 10 minutes.`);
+            if (!ok) cooldown.set(next.slug, Date.now() + 10 * 60_000);
+            scanning = "";
+          });
+        }
+      }
     } catch (e) { console.error("Watch error:", e.message); }
     await new Promise((r) => setTimeout(r, 4000));
   }

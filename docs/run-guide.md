@@ -105,3 +105,10 @@ When a session expires, the Team page shows "Sign in needed" and you sign in aga
 2. Press Connect for that sender and let the watcher verify the account.
 3. Watch the first outreach run. The task `fleet-outreach-hourly` acts only for the signed-in sender, only after
    the card is approved and the score is 70 or more.
+
+### The scan starts by itself
+
+When a LinkedIn account turns **Connected**, the same watcher starts a headless Claude (Haiku by default, `SCAN_MODEL` changes it)
+that reads that profile's own pages through that profile's own Chrome window and saves a **draft** voice card and strategy card.
+You approve the card on the profile page. When BNI is connected later, it reads the BNI page once more and refreshes the draft.
+It needs the `claude` command and Node on this machine. If a scan fails it retries after 10 minutes and prints the end of the error.

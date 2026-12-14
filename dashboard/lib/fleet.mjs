@@ -623,7 +623,22 @@ async function accountStatus(b) {
     [p.id, provider, status, String(b.note || "").slice(0, 300)]
   );
   await log(p.id, "account_status", { provider, status });
+  // A BNI sign-in after the first scan asks for one more read, so the draft card can use the BNI page too.
+  if (provider === "bni" && status === "connected") await setSetting("scan_bni:" + p.slug, "1");
   return { ok: true, provider, status };
+}
+
+/** Senders whose own pages still need reading: connected, and no card yet (or a draft that has not seen their BNI page). */
+async function scanQueue() {
+  const rows = await query(
+    `SELECT p.slug, p.name, p.linkedin_url, p.bni_url, p.card_status,
+            bool_or(a.provider='linkedin' AND a.status='connected') AS linkedin_ok,
+            bool_or(a.provider='bni' AND a.status='connected') AS bni_ok
+       FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id
+      WHERE p.card_status IN ('none','draft') GROUP BY p.id ORDER BY p.id`
+  );
+  const again = new Set((await query("SELECT key FROM settings WHERE key LIKE 'scan_bni:%' AND value='1'")).map((r) => r.key.slice(9)));
+  return { scan: rows.filter((r) => r.linkedin_ok && (r.card_status === "none" || (r.bni_ok && again.has(r.slug)))) };
 }
 
 /** One row per sender with both providers, so the Connect page can show every sender at once (5 now, more later). */
@@ -689,6 +704,7 @@ async function cardSave(b) {
   const st = cleanStrategy(b.strategy || {});
   await query("UPDATE profiles SET voice=$2, strategy=$3::jsonb, card_status='draft' WHERE id=$1", [p.id, voice, JSON.stringify(st)]);
   await log(p.id, "card_drafted", { categories: st.gap_categories.length });
+  await setSetting("scan_bni:" + p.slug, "0");
   return { ok: true, card_status: "draft", problems: cardProblems(voice, st) };
 }
 
@@ -1160,6 +1176,7 @@ const FLEET = {
   verify_match: verifyMatch,
   card_save: cardSave,
   pending_connections: pendingConnections,
+  scan_queue: scanQueue,
   account_status: accountStatus,
   record_outreach: recordOutreach,
   record_stats: recordStats,
@@ -1434,7 +1451,7 @@ const UI = {
     // New profiles go straight into the onboarding queue the moment the account is connected,
     // so the worker starts the skills without the owner pressing anything else.
     if (provider === "linkedin") await query("UPDATE profiles SET linkedin_url=$2, onboarding=CASE WHEN score IS NULL THEN 'requested' ELSE onboarding END WHERE id=$1", [p.id, url]);
-    if (provider === "bni") await query("UPDATE profiles SET bni_member=true, bni_url=COALESCE($2,bni_url) WHERE id=$1", [p.id, url || null]);
+    if (provider === "bni") { await query("UPDATE profiles SET bni_member=true, bni_url=COALESCE($2,bni_url) WHERE id=$1", [p.id, url || null]); await setSetting("scan_bni:" + p.slug, "1"); }
     await log(p.id, "account_confirmed", { provider });
     return { ok: true, status: "connected" };
   },

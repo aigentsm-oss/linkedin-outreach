@@ -16,8 +16,10 @@ of the fleet needs: a voice card (how they write) and a strategy card (who to
 reach and why). The owner reviews and approves the card in the dashboard. Nothing
 is sent or posted here.
 
-Follow the fleet rules in `li-fleet-onboard`. Use the built-in browser
-(`mcp__Claude_Browser__*`), never Chrome. Passwords are never typed or stored.
+Follow the fleet rules in `li-fleet-onboard`. Browser: when
+`scripts/connect-watch.mjs` starts this skill, use the `mcp__browser__*` tools, which are attached to that
+profile's own signed-in Chrome window. Otherwise use the built-in browser (`mcp__Claude_Browser__*`), never Chrome.
+Passwords are never typed or stored.
 
 ## Steps
 
@@ -28,6 +30,11 @@ Follow the fleet rules in `li-fleet-onboard`. Use the built-in browser
    ```
 
    One row per pending provider. Empty: stop quietly. Do one sender at a time.
+
+   Also run `echo {} | python fleet/fleet.py raw scan_queue --file -`: accounts that are already
+   connected whose own pages have not been read yet (no card, or a draft that has not seen the BNI page).
+   The watcher starts this skill from that list the moment an account turns Connected. When it names the
+   slug, skip steps 2 and 8 (the account is already connected and checked) and go to step 3.
 
 2. **Verify the account (LinkedIn).** Open `linkedin.com/in/me/`. Require all three:
    the name matches the profile, the page has an "Edit intro" control, the URL slug

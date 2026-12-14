@@ -700,3 +700,20 @@ test("connect watcher: signed-in pages are detected, login pages are not; each p
   assert.equal(signedIn("bni", ["https://www.bniconnectglobal.com/web/secure/networkHome"]), true);
   assert.notEqual(portFor("victor"), portFor("baisampayan"));
 });
+
+test("scan queue: connected accounts without a card are listed; a BNI sign-in after a draft asks for one more read", async () => {
+  const { scanCommand } = await import("../scripts/connect-watch.mjs");
+  await F("profile_upsert", { slug: "a", name: "A", themes: ["x"] });
+  assert.deepEqual((await F("scan_queue")).scan, [], "nothing connected, nothing to scan");
+  await F("account_status", { slug: "a", provider: "linkedin", status: "connected" });
+  assert.deepEqual((await F("scan_queue")).scan.map((s) => s.slug), ["a"]);
+  await F("card_save", { slug: "a", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
+  assert.deepEqual((await F("scan_queue")).scan, [], "a draft card needs no new scan");
+  await F("account_status", { slug: "a", provider: "bni", status: "connected" });
+  assert.deepEqual((await F("scan_queue")).scan.map((s) => s.slug), ["a"], "BNI connected after the draft: read once more");
+  await F("card_save", { slug: "a", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
+  assert.deepEqual((await F("scan_queue")).scan, []);
+  const c = scanCommand("a", "http://127.0.0.1:3000", "tok", 9400);
+  assert.ok(c.args.includes("--strict-mcp-config") && c.args.join(" ").includes("--cdp-endpoint"), "attaches to the profile's own window only");
+  assert.equal(c.env.FLEET_TOKEN, "tok");
+});
