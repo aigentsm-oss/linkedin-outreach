@@ -717,3 +717,12 @@ test("scan queue: connected accounts without a card are listed; a BNI sign-in af
   assert.ok(c.args.includes("--strict-mcp-config") && c.args.join(" ").includes("--cdp-endpoint"), "attaches to the profile's own window only");
   assert.equal(c.env.FLEET_TOKEN, "tok");
 });
+
+test("connect watcher: a leftover login of another person is not marked Connected", async () => {
+  const { sameAccount } = await import("../scripts/connect-watch.mjs");
+  const victor = "https://www.linkedin.com/in/victor-doom-123/";
+  assert.equal(sameAccount(victor, "Victor Doom", { url: "https://www.linkedin.com/in/victor-doom-123/", title: "x" }), true, "same address");
+  assert.equal(sameAccount(victor, "Victor Doom", { url: "https://www.linkedin.com/in/ACoAABxyz/", title: "(2) Victor Doom | LinkedIn" }), true, "title carries the name");
+  assert.equal(sameAccount(victor, "Victor Doom", { url: "https://www.linkedin.com/in/baisampayan-dey/", title: "Baisampayan Dey | LinkedIn" }), false, "a different person");
+  assert.equal(sameAccount(victor, "Victor", { url: "https://www.linkedin.com/in/ACoAAB/", title: "Victor Smith | LinkedIn" }), false, "one word is not enough to match by title");
+});

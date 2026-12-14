@@ -22,6 +22,33 @@ export function signedIn(provider, urls) {
   });
 }
 
+const norm = (s) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const inSlug = (u) => (String(u || "").match(/linkedin\.com\/in\/([^/?#]+)/i) || [])[1]?.toLowerCase() || "";
+
+/** Is the signed-in window the person this profile is for? Same /in/<name> address, or every word of the profile name in the page title.
+ *  got is { url, title } of the window's own profile page (LinkedIn's /in/me/ goes to whoever is signed in). Pure, so it can be tested. */
+export function sameAccount(expectedUrl, expectedName, got) {
+  const want = inSlug(expectedUrl), have = inSlug(got.url);
+  if (want && have && want === have) return true;
+  const words = norm(expectedName).split(" ").filter(Boolean), title = " " + norm(got.title) + " ";
+  return words.length >= 2 && words.every((w) => title.includes(" " + w + " "));
+}
+
+/** Opens LinkedIn's own-profile address in a spare tab of the window, reads where it lands, closes the tab. null if it could not tell. */
+async function whoAmI(port) {
+  try {
+    const t = await (await fetch(`http://127.0.0.1:${port}/json/new?https://www.linkedin.com/in/me/`, { method: "PUT" })).json();
+    let got = null;
+    for (let i = 0; i < 10 && !got; i++) {
+      await new Promise((r) => setTimeout(r, 1200));
+      const tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.id === t.id);
+      if (tab && inSlug(tab.url) && inSlug(tab.url) !== "me") got = { url: tab.url, title: tab.title };
+    }
+    await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`).catch(() => {});
+    return got;
+  } catch { return null; }
+}
+
 /** One fixed debug port per profile so a second click reuses the same window. */
 export const portFor = (slug) => 9300 + ([...slug].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 600, 7));
 
@@ -109,7 +136,18 @@ async function main() {
         }
         const urls = await tabs(port);
         if (urls && signedIn(c.provider, urls)) {
-          await api("account_status", { slug: c.slug, provider: c.provider, status: "connected", note: "Detected signed in" });
+          // Never trust "somebody is signed in": an old login can sit in this profile's folder. Check it is the right person.
+          if (c.provider === "linkedin") {
+            const who = await whoAmI(port);
+            if (!who) continue; // could not tell this time; look again on the next round
+            if (!sameAccount(c.account_url || c.linkedin_url, c.name, who)) {
+              await api("account_status", { slug: c.slug, provider: "linkedin", status: "needs_signin", note: `This window is signed in as ${inSlug(who.url)}, not ${c.name}. Sign out in the window, sign in as the right person, then click Connect again.` });
+              open.delete(key);
+              console.log(`WRONG ACCOUNT for ${c.name}: the window is signed in as ${inSlug(who.url)}. Not connected. Sign out there and sign in as ${c.name}.`);
+              continue;
+            }
+          }
+          await api("account_status", { slug: c.slug, provider: c.provider, status: "connected", note: "Detected signed in as the right person" });
           open.delete(key);
           console.log(`Connected: ${c.name} (${c.provider})`);
         } else if (Date.now() - open.get(key) > 15 * 60_000) {
