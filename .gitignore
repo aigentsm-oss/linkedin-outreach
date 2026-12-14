@@ -22,3 +22,6 @@ dashboard/.dashboard.log*
 
 # local demo (scripts/local-demo.cmd): throwaway database and dev log
 .local-demo-dev.log
+
+# machine-specific browser servers written by scripts/browser-profiles.mjs
+.mcp.json

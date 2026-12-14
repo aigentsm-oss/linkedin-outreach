@@ -22,7 +22,8 @@ The lead agent does no browsing and no outreach. It only starts the workers and 
    Skip a sender whose state is `waiting` (card not approved) or `needs_signin` (the owner must sign in first).
 
 2. **Start one worker at a time.** For each remaining sender, start a worker (one sub-agent) with this brief:
-   "Run today's work for `<slug>` using the browser profile `.fleet-work/browser/<slug>`: `li-fleet-pool`, then
+   "Run today's work for `<slug>` using only the browser tools of the `playwright-<slug>` MCP server (its own signed-in
+   browser, set up by `scripts/browser-profiles.mjs`): `li-fleet-pool`, then
    `li-fleet-outreach`, then `li-fleet-inbox`. End with `report_run`. Touch no other sender."
    Wait 10 to 20 random minutes before starting the next. Never run two workers at the same minute.
 

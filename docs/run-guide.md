@@ -58,17 +58,15 @@ Installs every `li-fleet-*` skill: onboard, scan, find, pool, run, outreach, fol
 
 ## Five browser profiles (one per sender)
 
-Each sender works in their own persistent browser, so five logins never mix. With the Playwright MCP, add one server per sender in
-your Claude Code MCP settings, each with its own folder (the folders are git-ignored under `.fleet-work/`):
+Each sender works in their own persistent browser, so five logins never mix. One command makes the folders (git-ignored under
+`.fleet-work/browser/`) and adds a `playwright-<slug>` server for each to `.mcp.json` (also git-ignored, it holds local paths):
 
-```json
-{ "mcpServers": {
-  "playwright-asha": { "command": "npx", "args": ["@playwright/mcp@latest", "--user-data-dir", "D:/Sam/linkedin-fleet/.fleet-work/browser/asha"] },
-  "playwright-tom":  { "command": "npx", "args": ["@playwright/mcp@latest", "--user-data-dir", "D:/Sam/linkedin-fleet/.fleet-work/browser/tom"] }
-} }
+```powershell
+node scripts/browser-profiles.mjs asha tom priya
 ```
 
-Sign in to LinkedIn (and BNI) once, by hand, in each window. The session stays in that folder. No password is typed by Claude or stored.
+Use the profile names as shown on the dashboard. Restart Claude Code and approve the new servers. The first run of each server opens a
+visible Chrome window: sign in to LinkedIn (and BNI) once, by hand, in each window. Run one sender at a time at first. The session stays in that folder. No password is typed by Claude or stored.
 When a session expires, the Team page shows "Sign in needed" and you sign in again. Firecrawl (optional) reads public pages only.
 
 ## Team, pool and owner controls (localhost)

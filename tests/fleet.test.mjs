@@ -681,3 +681,12 @@ test("profile settings: the score needed to start can be lowered per profile; wo
   await U("set_workspace", { name: "  Subhajit ", city: "Kolkata" });
   assert.deepEqual(await workspaceInfo(), { name: "Subhajit", city: "Kolkata" });
 });
+
+test("browser profiles: one separate folder and one server per sender, bad names refused", async () => {
+  const { buildServers } = await import("../scripts/browser-profiles.mjs");
+  const s = buildServers("C:\\repo", ["Asha", "tom-2"]);
+  assert.deepEqual(Object.keys(s), ["playwright-asha", "playwright-tom-2"]);
+  assert.equal(s["playwright-asha"].args.at(-1), "C:/repo/.fleet-work/browser/asha");
+  assert.notEqual(s["playwright-asha"].args.at(-1), s["playwright-tom-2"].args.at(-1));
+  assert.throws(() => buildServers("C:\\repo", ["../evil"]), /bad profile name/);
+});
