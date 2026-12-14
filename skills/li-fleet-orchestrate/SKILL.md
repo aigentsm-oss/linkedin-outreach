@@ -11,6 +11,14 @@ description: >-
 
 The lead agent does no browsing and no outreach. It only starts the workers and records that it did.
 
+## Models
+
+- Sender workers: Haiku 5.5 (`claude-haiku-5-5`), one per profile.
+- Lead and review agents: Sonnet 5.5 (`claude-sonnet-5-5`).
+- Orchestrator (the main session): Sonnet or Opus, the owner switches it.
+
+This is a default for testing, not a rule. When starting a worker as a subagent, pass `model: "haiku"`.
+
 ## Steps
 
 1. **List the senders.**
