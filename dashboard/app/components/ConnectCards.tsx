@@ -6,7 +6,7 @@ import { Avatar, Pill } from "./bits";
 
 const LABEL: Record<string, { text: string; tone: "" | "green" | "amber" | "red" }> = {
   not_connected: { text: "Not connected", tone: "" },
-  pending: { text: "Waiting for the machine to check", tone: "amber" },
+  pending: { text: "Waiting for Claude to pick this up", tone: "amber" },
   connected: { text: "Connected", tone: "green" },
   needs_signin: { text: "Sign in needed", tone: "red" },
 };

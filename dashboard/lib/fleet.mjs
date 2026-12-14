@@ -200,6 +200,7 @@ async function claim(b) {
        SELECT x.id FROM prospects x
        WHERE x.status='new' AND x.owner_profile_id IS NULL
          AND (x.found_for_profile_id IS NULL OR x.found_for_profile_id=$1)
+         AND x.url_norm NOT LIKE 'nourl:%'
          AND ($3::text IS NULL OR lower(x.industry)=lower($3::text))
          AND NOT EXISTS (SELECT 1 FROM company_owners c WHERE c.company_norm<>'' AND c.company_norm=x.company_norm AND c.profile_id<>$1)
        ORDER BY x.id LIMIT $2 FOR UPDATE SKIP LOCKED)
@@ -721,7 +722,6 @@ const companiesMatch = (a, b) => {
   return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))));
 };
 
-const FIND_DAILY_READ_CAP = 25;
 
 /** Worker door: people found by the sender's own LinkedIn searches. Needs an approved strategy card, an on-strategy industry and a real hook. */
 async function findCandidates(b) {
@@ -731,8 +731,9 @@ async function findCandidates(b) {
   const st = cleanStrategy(p.strategy || {});
   const allowed = new Set([...st.gap_categories, ...st.wants].map((x) => x.toLowerCase()));
   const used = await query("SELECT COALESCE(sum((detail->>'read')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='find' AND at >= date_trunc('day', now())", [p.id]);
-  const left = FIND_DAILY_READ_CAP - used[0].n;
-  if (left <= 0) throw new FleetError(`daily search cap reached for '${p.slug}' (${FIND_DAILY_READ_CAP} profiles read)`, 429);
+  const cap = await numSetting("search_cap", 25, 1, 100);
+  const left = cap - used[0].n;
+  if (left <= 0) throw new FleetError(`daily search cap reached for '${p.slug}' (${cap} profiles read)`, 429);
   const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, left);
   const out = { read: rows.length, added: 0, already_known: 0, skipped_no_hook: 0, skipped_off_strategy: 0, invalid_urls: 0 };
   for (const r of rows) {
@@ -774,7 +775,6 @@ async function verifyMatch(b) {
 
 // ---------- daily batch, staggered send times ----------
 
-const DAILY_BATCH = 5;
 
 /** Today's batch for one sender: 5 people spread over the card's gap categories (start rotates daily), then any leftover. */
 async function claimDaily(b) {
@@ -784,8 +784,9 @@ async function claimDaily(b) {
   const cats = cleanStrategy(p.strategy || {}).gap_categories;
   if (!cats.length) throw new FleetError("the strategy card has no gap categories", 422);
   const used = await query("SELECT COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='claim' AND at >= date_trunc('day', now())", [p.id]);
-  const want = Math.min(DAILY_BATCH - used[0].n, Number(b.n) || DAILY_BATCH);
-  if (want <= 0) throw new FleetError(`daily batch of ${DAILY_BATCH} already claimed for '${p.slug}'`, 429);
+  const batch = await numSetting("new_per_day", 5, 1, 20);
+  const want = Math.min(batch - used[0].n, Number(b.n) || batch);
+  if (want <= 0) throw new FleetError(`daily batch of ${batch} already claimed for '${p.slug}'`, 429);
   const day = Math.floor(Date.now() / 86400000);
   const order = cats.map((_, i) => cats[(i + day) % cats.length]);
   const per = Math.ceil(want / order.length);
@@ -801,7 +802,7 @@ async function claimDaily(b) {
   if (got.length < want) await attempt(want - got.length, null);
   const by_industry = {};
   for (const r of got) by_industry[r.industry || "other"] = (by_industry[r.industry || "other"] || 0) + 1;
-  return { claimed: got, by_industry, wanted: want, batch_left_today: DAILY_BATCH - used[0].n - got.length };
+  return { claimed: got, by_industry, wanted: want, batch_left_today: batch - used[0].n - got.length };
 }
 
 const COUNTRY_TZ = {
@@ -875,6 +876,7 @@ async function dueToSend(b) {
 /** What the worker may send now: replies the owner saved. Each is sent once, to that prospect only. */
 async function dueReplies(b) {
   const p = await getProfile(b.slug);
+  if (!(await repliesOn())) return { due: [], replies_off: true };
   return {
     due: await query(
       `SELECT r.id, r.body, r.inbound_text, pr.id AS prospect_id, pr.name, pr.url
@@ -912,7 +914,7 @@ export async function replyRows(prospectId) {
 
 // ---------- notifications: one list of what needs the owner ----------
 
-const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft"]);
+const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed"]);
 
 export async function notifications(limit = 50) {
   const out = [];
@@ -938,6 +940,9 @@ export async function notifications(limit = 50) {
   for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
   const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
   for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  const pool = await poolStats();
+  if (pool.imported > 0 && pool.low) out.push({ kind: "pool_low", at: new Date(), href: "/team", text: `The pool is running low: ${pool.ready} people left${pool.days_left == null ? "" : ` (about ${pool.days_left} days)`}.` });
+  if (pool.need_roster) out.push({ kind: "roster_needed", at: new Date(), href: "/people", text: "BNI people are running low. Import a fresh BNI roster." });
   out.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
   return out.slice(0, limit);
 }
@@ -946,7 +951,199 @@ export async function notificationCount() {
   return (await notifications(100)).filter((n) => ACTIONABLE.has(n.kind)).length;
 }
 
+// ---------- owner limits ----------
+
+/** A whole-number owner setting held inside [min, max]; the default applies until the owner sets one. */
+async function numSetting(key, def, min, max) {
+  const r = await query("SELECT value FROM settings WHERE key=$1", [key]);
+  const n = r.length ? parseInt(r[0].value, 10) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+}
+const setSetting = (key, value) =>
+  query("INSERT INTO settings (key,value,set_at) VALUES ($1,$2,now()) ON CONFLICT (key) DO UPDATE SET value=$2, set_at=now()", [key, String(value)]);
+
+export async function repliesOn() {
+  const r = await query("SELECT value FROM settings WHERE key='replies'");
+  return !(r.length > 0 && r[0].value === "off");
+}
+
+// key: [default, min, max]
+const NUM_SETTINGS = { new_per_day: [5, 1, 20], search_cap: [25, 1, 100], low_water_mark: [60, 5, 1000], bni_open_cap: [20, 1, 60], bni_search_cap: [10, 1, 30] };
+
+export async function ownerLimits() {
+  const out = {};
+  for (const [k, [def, min, max]] of Object.entries(NUM_SETTINGS)) out[k] = await numSetting(k, def, min, max);
+  out.replies_on = await repliesOn();
+  return out;
+}
+
+/** Reading BNI Connect is off until the owner switches it on for that sender. */
+export async function bniReadOn(slug) {
+  const r = await query("SELECT value FROM settings WHERE key=$1", [`bni_read:${slug}`]);
+  return r.length > 0 && r[0].value === "on";
+}
+
+/** Each sender with the limits the owner can change, for the Settings page. */
+export async function ownerProfiles() {
+  const rows = await query("SELECT slug, name, daily_invite_cap, weekly_post_target FROM profiles ORDER BY id");
+  const on = new Set((await query("SELECT key FROM settings WHERE key LIKE 'bni_read:%' AND value='on'")).map((r) => r.key.slice("bni_read:".length)));
+  return rows.map((r) => ({ ...r, bni_read: on.has(r.slug) }));
+}
+
+// ---------- the shared pool ----------
+
+const BNI_SOURCES = ["bni_roster", "bni_connection", "bni_search"];
+const POOL_SOURCES = [...BNI_SOURCES, "keyword_search", "other"];
+const personKey = (name, companyNorm) => `${nameTokens(name).sort().join(" ")}|${companyNorm}`;
+
+/** Counts for the Pool card, the low-water alert and the workers' refill check. */
+export async function poolStats() {
+  const low_mark = await numSetting("low_water_mark", 60, 5, 1000);
+  const rows = await query(
+    `SELECT source,
+            count(*) FILTER (WHERE status='new' AND owner_profile_id IS NULL AND url_norm NOT LIKE 'nourl:%')::int AS ready,
+            count(*) FILTER (WHERE status='new' AND owner_profile_id IS NULL AND url_norm LIKE 'nourl:%')::int AS unlinked,
+            count(*) FILTER (WHERE batch_label<>'')::int AS imported,
+            count(*)::int AS total
+       FROM prospects GROUP BY source`);
+  const sum = (f, only) => rows.filter((r) => !only || only.includes(r.source)).reduce((n, r) => n + r[f], 0);
+  const ready = sum("ready"), total = sum("total"), unlinked = sum("unlinked");
+  const senders = (await query("SELECT count(*)::int AS n FROM profiles WHERE card_status='approved'"))[0].n;
+  const per_day = senders * (await numSetting("new_per_day", 5, 1, 20));
+  const bni_ready = sum("ready", BNI_SOURCES), bni_total = sum("total", BNI_SOURCES);
+  return {
+    total, ready, unlinked, used: total - ready - unlinked, imported: sum("imported"), low_mark,
+    low: ready < low_mark, days_left: per_day ? Math.floor(ready / per_day) : null,
+    bni_ready, need_roster: bni_total > 0 && bni_ready < Math.ceil(low_mark / 2),
+    by_source: Object.fromEntries(rows.map((r) => [r.source || "other", r.ready])),
+  };
+}
+
+/** Adds people to the pool once. A person is the same person by LinkedIn link, or by name and company; nobody goes in twice. */
+async function insertPool(rows, source, label) {
+  const have = new Set((await query("SELECT name, company_norm FROM prospects")).map((r) => personKey(r.name, r.company_norm)));
+  const out = { received: rows.length, added: 0, duplicates: 0, invalid: 0, need_linkedin_match: 0 };
+  for (const r of rows) {
+    const name = String(r.name || "").trim().slice(0, 120), company = String(r.company || "").trim().slice(0, 120), cn = normCompany(company);
+    const url = String(r.url || "").trim(), linked = url ? normUrl(url) : null;
+    if ((url && !linked) || (!linked && !name)) { out.invalid++; continue; }
+    const key = personKey(name, cn);
+    if (cn && name && have.has(key)) { out.duplicates++; continue; }
+    const ins = await query(
+      `INSERT INTO prospects (url_norm,url,name,company,company_norm,role,hook,extra,source,country,industry,batch_label)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12) ON CONFLICT (url_norm) DO NOTHING RETURNING id`,
+      [linked || `nourl:${key}`, linked ? url : "", name, company, cn, String(r.role || "").slice(0, 160), String(r.hook || "").slice(0, 300),
+       JSON.stringify({ category: String(r.category || "").slice(0, 80), chapter: String(r.chapter || "").slice(0, 80) }),
+       source, String(r.country || "").slice(0, 60), String(r.industry || r.category || "").trim().slice(0, 60), label]
+    );
+    if (!ins.length) { out.duplicates++; continue; }
+    have.add(key);
+    out.added++;
+    if (!linked) out.need_linkedin_match++;
+  }
+  await log(null, "pool_import", { source, added: out.added, label });
+  return out;
+}
+
+/** Worker door: should this sender top the pool up, and may it read BNI Connect? */
+async function poolCheck(b) {
+  const p = await getProfile(b.slug);
+  const today = await query("SELECT detail->>'kind' AS kind, COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='bni_read' AND at >= date_trunc('day', now()) GROUP BY 1", [p.id]);
+  const used = (k) => today.find((r) => r.kind === k)?.n || 0;
+  return {
+    ...(await poolStats()),
+    bni_read: await bniReadOn(p.slug),
+    bni_open_left: (await numSetting("bni_open_cap", 20, 1, 60)) - used("open"),
+    bni_search_left: (await numSetting("bni_search_cap", 10, 1, 30)) - used("search"),
+    to_link: await query("SELECT id, name, company, country FROM prospects WHERE status='new' AND owner_profile_id IS NULL AND url_norm LIKE 'nourl:%' ORDER BY id LIMIT 10"),
+  };
+}
+
+/** Worker door: BNI reading is metered here, so the caps hold however many runs there are. */
+async function bniBudget(b) {
+  const p = await getProfile(b.slug);
+  if (!(await bniReadOn(p.slug))) throw new FleetError(`reading BNI Connect is off for '${p.slug}' (owner setting)`, 403);
+  const kind = b.kind === "search" ? "search" : "open";
+  const cap = await numSetting(kind === "search" ? "bni_search_cap" : "bni_open_cap", kind === "search" ? 10 : 20, 1, 60);
+  const used = (await query("SELECT COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='bni_read' AND detail->>'kind'=$2 AND at >= date_trunc('day', now())", [p.id, kind]))[0].n;
+  const granted = Math.min(cap - used, Math.max(1, Number(b.n) || 1));
+  if (granted <= 0) throw new FleetError(`daily BNI ${kind} cap reached for '${p.slug}' (${cap})`, 429);
+  await log(p.id, "bni_read", { kind, n: granted });
+  return { granted, left_today: cap - used - granted };
+}
+
+/** Worker door: people read from BNI Connect (connections or search). Same dedupe as an import. */
+async function poolAdd(b) {
+  const p = await getProfile(b.slug);
+  const source = String(b.source || "");
+  if (![...BNI_SOURCES, "keyword_search"].includes(source) || source === "bni_roster") throw new FleetError("source must be bni_connection|bni_search|keyword_search", 422);
+  if (BNI_SOURCES.includes(source) && !(await bniReadOn(p.slug))) throw new FleetError(`reading BNI Connect is off for '${p.slug}' (owner setting)`, 403);
+  return insertPool((Array.isArray(b.rows) ? b.rows : []).slice(0, 50), source, `${p.slug} ${new Date().toISOString().slice(0, 10)}`);
+}
+
+/** Worker door: a pool person without a link gets their real LinkedIn profile after the name, company and place were compared. */
+async function poolLink(b) {
+  await getProfile(b.slug);
+  const url_norm = normUrl(b.url);
+  if (!url_norm) throw new FleetError("url must be a LinkedIn profile link", 422);
+  const r = await query("SELECT id, url_norm FROM prospects WHERE id=$1", [Number(b.prospect_id) || 0]);
+  if (!r.length) throw new FleetError("person not found", 404);
+  if (!r[0].url_norm.startsWith("nourl:")) throw new FleetError("this person already has a LinkedIn link", 409);
+  if ((await query("SELECT 1 FROM prospects WHERE url_norm=$1", [url_norm])).length) {
+    await query("UPDATE prospects SET status='stopped', match_note='already in the database under their LinkedIn link' WHERE id=$1", [r[0].id]);
+    return { ok: true, duplicate: true };
+  }
+  await query("UPDATE prospects SET url_norm=$2, url=$3 WHERE id=$1", [r[0].id, url_norm, String(b.url).trim()]);
+  return { ok: true, duplicate: false };
+}
+
+// ---------- the agent team ----------
+
+const REPORT_STATUS = ["ok", "failed", "needs_signin", "skipped"];
+
+/** Every agent run ends here: a worker for one sender, or the orchestrator / review agent. */
+async function reportRun(b) {
+  const agent = ["worker", "orchestrator", "review"].includes(b.agent) ? b.agent : "worker";
+  const status = String(b.status || "");
+  if (!REPORT_STATUS.includes(status)) throw new FleetError("status must be ok|failed|needs_signin|skipped", 422);
+  const p = agent === "worker" ? await getProfile(b.slug) : null;
+  const counts = Object.fromEntries(Object.entries(b.counts && typeof b.counts === "object" ? b.counts : {}).slice(0, 12).map(([k, v]) => [String(k).slice(0, 30), Number(v) || 0]));
+  await query("INSERT INTO agent_reports (profile_id,agent,task,status,counts,error) VALUES ($1,$2,$3,$4,$5::jsonb,$6)",
+    [p ? p.id : null, agent, String(b.task || "").slice(0, 30), status, JSON.stringify(counts), String(b.error || "").slice(0, 300)]);
+  return { ok: true };
+}
+
+const STALE_MS = 36 * 3600000;
+
+/** The Team page: seven agents (orchestrator, five workers, review) and the pool. */
+export async function teamStatus() {
+  const profiles = await query("SELECT id, slug, name, card_status FROM profiles ORDER BY id");
+  const last = await query("SELECT DISTINCT ON (profile_id, agent, task) profile_id, agent, task, status, counts, error, at FROM agent_reports ORDER BY profile_id, agent, task, at DESC");
+  const acc = await query("SELECT profile_id, provider, status FROM connected_accounts");
+  const newest = (rows) => rows.slice().sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  const workers = profiles.map((p) => {
+    const tasks = newest(last.filter((r) => r.profile_id === p.id));
+    const session = { linkedin: "not_connected", bni: "not_connected" };
+    for (const a of acc.filter((x) => x.profile_id === p.id)) session[a.provider] = a.status;
+    const top = tasks[0];
+    const state = Object.values(session).includes("needs_signin") ? "needs_signin"
+      : p.card_status !== "approved" ? "waiting"
+      : !top ? "idle"
+      : top.status === "failed" ? "failed"
+      : Date.now() - new Date(top.at).getTime() > STALE_MS ? "stale" : "ok";
+    return { slug: p.slug, name: p.name, state, session, last_at: top ? top.at : null, tasks };
+  });
+  const one = (agent) => newest(last.filter((r) => r.agent === agent))[0] || null;
+  return { orchestrator: one("orchestrator"), review: one("review"), workers, pool: await poolStats(), limits: await ownerLimits() };
+}
+
 const FLEET = {
+  team_status: teamStatus,
+  report_run: reportRun,
+  pool_check: poolCheck,
+  pool_add: poolAdd,
+  pool_link: poolLink,
+  bni_budget: bniBudget,
   due_replies: dueReplies,
   reply_sent: replySent,
   reply_failed: replyFailed,
@@ -1063,6 +1260,37 @@ async function deleteProfile(b) {
 
 const UI = {
   delete_profile: deleteProfile,
+  // Owner limits. Each value is held inside its safe range; the LinkedIn invite ceiling stays 20.
+  async set_limits(b) {
+    for (const [k, [, min, max]] of Object.entries(NUM_SETTINGS)) {
+      if (b[k] == null) continue;
+      const n = parseInt(b[k], 10);
+      if (!Number.isFinite(n) || n < min || n > max) throw new FleetError(`${k.replace(/_/g, " ")} must be between ${min} and ${max}`, 422);
+      await setSetting(k, n);
+    }
+    if (b.replies_on != null) await setSetting("replies", b.replies_on ? "on" : "off");
+    return { ok: true, limits: await ownerLimits() };
+  },
+  async set_profile_limits(b) {
+    const p = await getProfile(b.slug);
+    const cap = parseInt(b.daily_invite_cap, 10), wk = parseInt(b.weekly_post_target, 10);
+    if (!Number.isFinite(cap) || cap < 1 || cap > 20) throw new FleetError("daily invites must be between 1 and 20 (20 is the safe LinkedIn maximum)", 422);
+    if (!Number.isFinite(wk) || wk < 0 || wk > 21) throw new FleetError("weekly posts must be between 0 and 21", 422);
+    await query("UPDATE profiles SET daily_invite_cap=$2, weekly_post_target=$3 WHERE id=$1", [p.id, cap, wk]);
+    return { ok: true };
+  },
+  async set_bni_read(b) {
+    const p = await getProfile(b.slug);
+    await setSetting(`bni_read:${p.slug}`, b.on ? "on" : "off");
+    return { ok: true, bni_read: !!b.on };
+  },
+  // Rows come from a CSV the owner exported (BNI roster, Firecrawl search results, any sheet).
+  async pool_import(b) {
+    const source = POOL_SOURCES.includes(b.source) ? b.source : "other";
+    const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 2000);
+    if (!rows.length) throw new FleetError("The file has no rows to import", 422);
+    return insertPool(rows, source, String(b.label || "").trim().slice(0, 60) || `import ${new Date().toISOString().slice(0, 10)}`);
+  },
   async set_match_check(b) {
     const v = b.on ? "on" : "off";
     await query("INSERT INTO settings (key,value,set_at) VALUES ('match_check',$1,now()) ON CONFLICT (key) DO UPDATE SET value=$1, set_at=now()", [v]);

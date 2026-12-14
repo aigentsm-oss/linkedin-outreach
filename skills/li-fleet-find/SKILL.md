@@ -61,7 +61,8 @@ Follow the fleet rules in `li-fleet-onboard`. Use the built-in browser
 
 7. **Report**: read, added, already known, skipped for no hook, skipped off
    strategy, and the countries covered. Then `fleet.py raw record_event`
-   kind `task_run`.
+   kind `task_run`, and `fleet.py raw report_run` with
+   `{"slug","task":"find","status":"ok","counts":{"read":n,"added":n}}` (status `failed` with an `error` if the run stopped).
 
 ## Stop at once if
 

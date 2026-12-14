@@ -585,3 +585,81 @@ test("the owner can delete a profile only after typing its name", async () => {
   assert.equal((await query("SELECT count(*)::int AS n FROM prospects"))[0].n, 2, "unclaimed people stay in the shared pool");
   assert.equal((await query("SELECT count(*)::int AS n FROM connected_accounts"))[0].n, 0);
 });
+test("pool import: one person once, no-link people wait for a LinkedIn match, then can be picked", async () => {
+  await mkProfile("a", "A", ["x"]);
+  const roster = [
+    { name: "Asha Rao", company: "Brightside Marketing", category: "Digital marketing", country: "India" },
+    { name: "Asha Rao", company: "Brightside Marketing Pvt Ltd" },
+    { name: "Tom Lee", company: "Leadly", url: "https://www.linkedin.com/in/tom-lee/", industry: "Lead generation" },
+    { name: "", company: "No name" },
+  ];
+  const r = await U("pool_import", { rows: roster, source: "bni_roster", label: "t1" });
+  assert.deepEqual([r.added, r.duplicates, r.invalid, r.need_linkedin_match], [2, 1, 1, 1]);
+  assert.equal((await U("pool_import", { rows: roster, source: "bni_roster" })).added, 0, "a second import adds nobody");
+
+  assert.deepEqual((await F("claim", { slug: "a", n: 5 })).claimed.map((p) => p.name), ["Tom Lee"], "a person without a link is never handed out");
+  const [asha] = (await F("pool_check", { slug: "a" })).to_link;
+  assert.equal(asha.name, "Asha Rao");
+  await reject(F("pool_link", { slug: "a", prospect_id: asha.id, url: "not a link" }), /LinkedIn profile link/);
+  assert.equal((await F("pool_link", { slug: "a", prospect_id: asha.id, url: "linkedin.com/in/asha-rao" })).duplicate, false);
+  assert.equal((await F("claim", { slug: "a", n: 5 })).claimed.map((p) => p.name).includes("Asha Rao"), true);
+});
+
+test("reading BNI Connect is off by default, metered per day, and the owner switches it per sender", async () => {
+  await mkProfile("a", "A", ["x"]);
+  const row = { name: "Ravi K", company: "Growthly", country: "UK" };
+  await reject(F("pool_add", { slug: "a", source: "bni_search", rows: [row] }), /off for 'a'/);
+  await reject(F("bni_budget", { slug: "a", kind: "open" }), /off for 'a'/);
+  await reject(F("pool_add", { slug: "a", source: "bni_roster", rows: [row] }), /source must be/);
+
+  await U("set_bni_read", { slug: "a", on: true });
+  await U("set_limits", { bni_open_cap: 2 });
+  assert.equal((await F("bni_budget", { slug: "a", kind: "open", n: 5 })).granted, 2);
+  await reject(F("bni_budget", { slug: "a", kind: "open" }), /cap reached/);
+  assert.equal((await F("pool_check", { slug: "a" })).bni_open_left, 0);
+  assert.equal((await F("pool_add", { slug: "a", source: "bni_search", rows: [row, row] })).added, 1);
+});
+
+test("owner limits are held inside safe ranges, replies can be turned off, invites never pass 20", async () => {
+  await mkProfile("a", "A", ["x"]);
+  await reject(U("set_limits", { new_per_day: 99 }), /between 1 and 20/);
+  await reject(U("set_profile_limits", { slug: "a", daily_invite_cap: 21, weekly_post_target: 4 }), /safe LinkedIn maximum/);
+  await U("set_profile_limits", { slug: "a", daily_invite_cap: 12, weekly_post_target: 6 });
+  assert.deepEqual(Object.values((await query("SELECT daily_invite_cap, weekly_post_target FROM profiles WHERE slug='a'"))[0]), [12, 6]);
+
+  const { ownerLimits } = await import("../dashboard/lib/fleet.mjs");
+  assert.deepEqual([(await ownerLimits()).new_per_day, (await ownerLimits()).replies_on], [5, true]);
+  await U("set_limits", { new_per_day: 3, replies_on: false });
+  assert.deepEqual([(await ownerLimits()).new_per_day, (await ownerLimits()).replies_on], [3, false]);
+  assert.equal((await F("due_replies", { slug: "a" })).replies_off, true);
+});
+
+test("team: workers report runs, the Team page shows each sender's state, the pool warns when low", async () => {
+  const { teamStatus, notifications } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("a", "A", ["x"]); await mkProfile("b", "B", ["y"]);
+  await reject(F("report_run", { slug: "a", task: "scan", status: "great" }), /status must be/);
+  await F("report_run", { slug: "a", task: "scan", status: "ok", counts: { read: 4 } });
+  await F("report_run", { agent: "orchestrator", task: "start", status: "ok", counts: { started: 2 } });
+  await F("report_run", { agent: "review", task: "daily", status: "failed", error: "b has no report" });
+
+  let t = await teamStatus();
+  const state = (s) => t.workers.find((w) => w.slug === s).state;
+  assert.equal(state("a"), "waiting", "a sender whose card is not approved is waiting, not ok");
+  assert.equal(t.orchestrator.counts.started, 2);
+  assert.equal(t.review.status, "failed");
+
+  await query("UPDATE profiles SET card_status='approved'");
+  t = await teamStatus();
+  assert.deepEqual([state("a"), state("b")], ["ok", "idle"]);
+  await U("connect_account", { slug: "b", provider: "linkedin", account_url: "linkedin.com/in/b" });
+  await F("account_status", { slug: "b", provider: "linkedin", status: "needs_signin" });
+  await F("report_run", { slug: "a", task: "find", status: "failed", error: "search page changed" });
+  t = await teamStatus();
+  assert.deepEqual([state("a"), state("b")], ["failed", "needs_signin"]);
+
+  await U("pool_import", { rows: [{ name: "P Q", company: "Z", url: "linkedin.com/in/pq" }], source: "bni_roster" });
+  assert.equal(t.pool.low_mark, 60);
+  const n = await notifications(50);
+  assert.ok(n.some((x) => x.kind === "pool_low"), "low pool raises a notification");
+  assert.ok(n.some((x) => x.kind === "roster_needed"), "few BNI people left asks for a roster");
+});

@@ -1,0 +1,41 @@
+---
+name: li-fleet-orchestrate
+description: >-
+  The lead agent. Start each sender's worker run one at a time, 10 to 20 minutes
+  apart, each in that sender's own browser profile, then hand over to the review
+  agent. Use when the user says "run the fleet", "start all five", "run today's
+  team", or from the scheduled task.
+---
+
+# li-fleet-orchestrate
+
+The lead agent does no browsing and no outreach. It only starts the workers and records that it did.
+
+## Steps
+
+1. **List the senders.**
+
+   ```bash
+   python fleet/fleet.py raw team_status --file -     # {}
+   ```
+
+   Skip a sender whose state is `waiting` (card not approved) or `needs_signin` (the owner must sign in first).
+
+2. **Start one worker at a time.** For each remaining sender, start a worker (one sub-agent) with this brief:
+   "Run today's work for `<slug>` using the browser profile `.fleet-work/browser/<slug>`: `li-fleet-pool`, then
+   `li-fleet-outreach`, then `li-fleet-inbox`. End with `report_run`. Touch no other sender."
+   Wait 10 to 20 random minutes before starting the next. Never run two workers at the same minute.
+
+3. **Report.**
+
+   ```bash
+   python fleet/fleet.py raw report_run --file -
+   # {"agent":"orchestrator","task":"start","status":"ok","counts":{"started":n,"skipped":n}}
+   ```
+
+4. **Hand over** to `li-fleet-review` when the last worker has reported.
+
+## Never
+
+- Never open LinkedIn or BNI yourself. Never type a password. Never start a worker for a sender whose session needs sign-in.
+- Never run more than one worker at a time unless the owner asked for it.

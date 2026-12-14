@@ -256,6 +256,17 @@ templates/voice.md      core voice template, one filled copy per profile in the 
 
 ## Changelog
 
+### 2026-12-14 (dev branch)
+
+Team, shared pool and owner controls. All on `dev`; `main` is untouched. Not yet tested against real LinkedIn or BNI pages.
+- **Team page** (`/team`): lead agent, review agent and one card per sender (state, last run, LinkedIn and BNI session). New table `agent_reports`; worker actions `report_run` and `team_status`.
+- **Shared pool:** import a CSV on the People page (`pool_import`). One person once, by LinkedIn link or by name and company. People with no link wait (`nourl:` key) until a worker links a matched profile (`pool_link`) and are never handed out before that. Warning when the pool runs low, and a request for a fresh BNI roster when BNI people run low.
+- **Owner controls** in Settings: new people a day (1 to 20), searches a day, pool warning level, replies on/off, invites a day per profile (1 to 20) and posts a week per profile.
+- **Reading BNI Connect:** off by default and switched on per sender by the owner. Metered per day by the server (`bni_budget`), and rows are added with `pool_add`.
+- **Skills:** new `li-fleet-pool`, `li-fleet-orchestrate`, `li-fleet-review`. The accounts page says "Waiting for Claude to pick this up" while a connection is pending.
+- Passwords are still never typed by Claude or stored; each sender signs in by hand once in their own browser profile.
+- 33 tests pass.
+
 ### 2026-12-10 (dev branch)
 
 Multi-sender build, phases 1 to 7. All of it is on the `dev` branch; `main` is untouched. 22 tests pass.

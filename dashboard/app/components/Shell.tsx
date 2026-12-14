@@ -15,6 +15,7 @@ const PATHS: Record<string, ReactNode> = {
   performance: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   profiles: <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" /></>,
   accounts: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
+  team: <><circle cx="12" cy="6" r="3" /><circle cx="5" cy="18" r="3" /><circle cx="19" cy="18" r="3" /><path d="M12 9v3M12 12 6.5 15.5M12 12l5.5 3.5" /></>,
   settings: <><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>,
   collapse: <path d="m11 17-5-5 5-5M18 17l-5-5 5-5" />,
   expand: <path d="m13 17 5-5-5-5M6 17l5-5-5-5" />,
@@ -36,13 +37,14 @@ const WORKSPACE: Item[] = [
   { href: "/performance", label: "Performance", icon: "performance" },
 ];
 const MANAGE: Item[] = [
+  { href: "/team", label: "Team", icon: "team" },
   { href: "/profiles", label: "Profiles", icon: "profiles" },
   { href: "/accounts", label: "Accounts", icon: "accounts" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 const TITLES: Record<string, string> = {
   "/": "Overview", "/people": "People", "/inbox": "Conversations", "/approvals": "Approvals", "/followups": "Follow-ups",
-  "/performance": "Performance", "/profiles": "Profiles", "/accounts": "Accounts", "/settings": "Settings",
+  "/performance": "Performance", "/team": "Team", "/profiles": "Profiles", "/accounts": "Accounts", "/settings": "Settings",
 };
 
 const fmt = (d: string) => new Date(d).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });

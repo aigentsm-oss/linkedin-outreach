@@ -1,5 +1,6 @@
 import { requireSession } from "../../../lib/guard";
-import { autoApproveOn, followupMode, matchCheckOn, overlapCheck } from "../../../lib/fleet.mjs";
+import { autoApproveOn, followupMode, matchCheckOn, overlapCheck, ownerLimits, ownerProfiles } from "../../../lib/fleet.mjs";
+import OwnerControls from "../../components/OwnerControls";
 import { Pill, SectionHead } from "../../components/bits";
 import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
@@ -9,11 +10,12 @@ export const dynamic = "force-dynamic";
 
 export default async function Settings() {
   requireSession();
-  const [auto, fup, match, overlap]: [boolean, "manual" | "auto", boolean, any] = await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck()]);
+  const [auto, fup, match, overlap, limits, senders]: [boolean, "manual" | "auto", boolean, any, any, any[]] = await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck(), ownerLimits(), ownerProfiles()]);
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
       <SectionHead desc="How much the machine does on its own, and the checks you can adjust." />
+      <OwnerControls limits={limits} senders={senders} />
       <div className="card" style={{ marginBottom: 15 }}>
         <div className="listrow">
           <div className="grow"><div className="name">Let the machine approve its own work</div><div className="sub">Its posts and messages go out after its safety checks pass: no repeats, no blanks, daily limits kept. Turn this off and everything waits for your OK.</div></div>

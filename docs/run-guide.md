@@ -54,7 +54,28 @@ Uses `dashboard/.env.local`. Only do this when you mean to look at live data.
 powershell -ExecutionPolicy Bypass -File scripts\install-skills.ps1
 ```
 
-Installs every `li-fleet-*` skill: onboard, scan, find, run, outreach, followup, inbox, posts, report.
+Installs every `li-fleet-*` skill: onboard, scan, find, pool, run, outreach, followup, inbox, posts, report, orchestrate, review.
+
+## Five browser profiles (one per sender)
+
+Each sender works in their own persistent browser, so five logins never mix. With the Playwright MCP, add one server per sender in
+your Claude Code MCP settings, each with its own folder (the folders are git-ignored under `.fleet-work/`):
+
+```json
+{ "mcpServers": {
+  "playwright-asha": { "command": "npx", "args": ["@playwright/mcp@latest", "--user-data-dir", "D:/Sam/linkedin-fleet/.fleet-work/browser/asha"] },
+  "playwright-tom":  { "command": "npx", "args": ["@playwright/mcp@latest", "--user-data-dir", "D:/Sam/linkedin-fleet/.fleet-work/browser/tom"] }
+} }
+```
+
+Sign in to LinkedIn (and BNI) once, by hand, in each window. The session stays in that folder. No password is typed by Claude or stored.
+When a session expires, the Team page shows "Sign in needed" and you sign in again. Firecrawl (optional) reads public pages only.
+
+## Team, pool and owner controls (localhost)
+
+- **Team** page: the lead agent, the review agent and one card per sender with its last run and sign-in state.
+- **People** page: Add people to the pool from a CSV (BNI roster export, search results, any sheet). Anyone already in the pool is skipped.
+- **Settings**, Owner controls: new people a day, searches a day, pool warning level, replies on/off, invites (1 to 20) and posts a week per profile, and the per-sender switch for reading BNI Connect (off by default, with daily caps).
 
 ## What to check on each page (localhost)
 

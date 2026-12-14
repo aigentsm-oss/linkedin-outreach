@@ -43,7 +43,8 @@ Follow the fleet rules in `li-fleet-onboard`. Use the built-in browser
    given. Open that link in the same browser. If it needs a sign-in, report
    `needs_signin`. Read only the sender's **own** BNI profile page: category,
    chapter, "ideal referral" and "looking for" fields. Never open the member
-   directory, never copy other members, never bulk-read BNI Connect.
+   directory from this skill. Reading BNI connections and member searches belongs
+   to `li-fleet-pool`, and only when the owner switched it on for this sender.
 
 4. **Read, read-only.** Click nothing that changes anything. Capture from the
    sender's own LinkedIn: headline, About, Experience, Skills, the last 10 posts and
@@ -89,6 +90,6 @@ Follow the fleet rules in `li-fleet-onboard`. Use the built-in browser
 ## Never
 
 - Never edit the profile, post, message, connect or follow.
-- Never read anyone else's profile in this skill, or bulk-copy BNI Connect.
+- Never read anyone else's profile in this skill, or read BNI Connect beyond the sender's own page.
 - Never approve a card. The owner approves it on the dashboard.
 - Never write a category with no angle, or an angle with an invented fact.

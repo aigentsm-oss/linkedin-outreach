@@ -79,6 +79,9 @@ ALTER TABLE prospects ADD COLUMN IF NOT EXISTS match_status TEXT NOT NULL DEFAUL
   CHECK (match_status IN ('unchecked','matched','mismatch'));
 ALTER TABLE prospects ADD COLUMN IF NOT EXISTS match_note TEXT DEFAULT '';
 ALTER TABLE prospects ADD COLUMN IF NOT EXISTS found_for_profile_id INT REFERENCES profiles(id);
+-- The shared pool: every person waiting to be picked is a row with status 'new' and no owner. batch_label names the import.
+-- A person with no LinkedIn link yet has url_norm 'nourl:<name>|<company>' and is never handed out until a worker links a real profile.
+ALTER TABLE prospects ADD COLUMN IF NOT EXISTS batch_label TEXT DEFAULT '';
 
 -- One profile per company, decided by primary-key arbitration so two profiles
 -- claiming at the same instant cannot both win the same company.
@@ -204,6 +207,19 @@ CREATE TABLE IF NOT EXISTS replies (
 );
 CREATE INDEX IF NOT EXISTS replies_open_idx ON replies(profile_id, status);
 
+-- One row per agent run. Workers (one per sender) and the orchestrator/review agents report here; the Team page reads it.
+CREATE TABLE IF NOT EXISTS agent_reports (
+  id          SERIAL PRIMARY KEY,
+  profile_id  INT REFERENCES profiles(id),              -- NULL for the orchestrator and review agents
+  agent       TEXT NOT NULL DEFAULT 'worker' CHECK (agent IN ('worker','orchestrator','review')),
+  task        TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL CHECK (status IN ('ok','failed','needs_signin','skipped')),
+  counts      JSONB NOT NULL DEFAULT '{}',
+  error       TEXT DEFAULT '',
+  at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_reports_idx ON agent_reports(profile_id, agent, at);
+
 -- Row-level security with no policies: on Supabase this shuts the public API (anon / authenticated
 -- keys) out of every table. The dashboard connects with the database role, which bypasses RLS.
 -- Prospect names and companies are personal data and must never be readable through the API.
@@ -220,3 +236,4 @@ ALTER TABLE settings          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE profile_stats      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE connected_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE replies            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE agent_reports      ENABLE ROW LEVEL SECURITY;
