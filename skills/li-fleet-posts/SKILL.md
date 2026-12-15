@@ -166,8 +166,24 @@ unapproved post is never listed. Run this phase first each time, before drafting
 4. **Publish one post.** Open `linkedin.com/feed/`, open the "Start a post" composer,
    confirm visibility is "Anyone", clear the editor (select all, Backspace, check it is
    empty), type the approved `body`, then **read it back and require an exact match**
-   (whitespace-collapsed). No images, tags, mentions, polls or links in the body. Take a
-   screenshot and aim at the real Post button, then click it once.
+   (whitespace-collapsed). No tags, mentions, polls or links in the body.
+   **Picture:** get one from this profile's own bank only:
+
+   ```bash
+   echo {"slug":"<slug>"} | python fleet/fleet.py raw image_pick --file -
+   ```
+
+   `image` null means the bank is empty: publish text only and tell the user to add pictures
+   (also say how many are `left`). Otherwise save the base64 `data` to
+   `.fleet-work/<slug>/post-image.<png|jpg|webp>`, attach that file with the composer's
+   image button, and check the preview shows before you click Post. After the post is
+   confirmed live (step 5), mark it used so it is never reused:
+
+   ```bash
+   echo {"slug":"<slug>","id":<image id>,"post_id":<post id>} | python fleet/fleet.py raw image_use --file -
+   ```
+
+   Take a screenshot and aim at the real Post button, then click it once.
 5. **Confirm it is live, without retrying blindly.** Open
    `/in/<slug>/recent-activity/all/` and find the newest post whose first line matches.
    If it is not there, do not click Post again: check again, then stop and report. A

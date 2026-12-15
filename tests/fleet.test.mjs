@@ -797,3 +797,36 @@ test("regenerate: owner asks, watcher queue lists it, the new text replaces the 
   await U("approve", { entity: "draft", id: item.id });
   await reject(U("regenerate", { entity: "draft", id: item.id }), /already approved/);
 });
+
+test("image bank: each profile has its own pictures; a picture is used once; nobody can use another profile's", async () => {
+  const { profileImages, imageData } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("ia", "IA", ["x"]); await mkProfile("ib", "IB", ["y"]);
+  const png = (n) => Buffer.from(`fake-png-${n}`).toString("base64");
+  const a1 = await U("image_upload", { slug: "ia", name: "one.png", mime: "image/png", data: png(1) });
+  await U("image_upload", { slug: "ia", name: "two.png", mime: "image/png", data: png(2) });
+  await reject(U("image_upload", { slug: "ia", name: "dup.png", mime: "image/png", data: png(1) }), /already in the bank/);
+  await reject(U("image_upload", { slug: "ia", name: "x.gif", mime: "image/gif", data: png(3) }), /PNG, JPG or WEBP/);
+  await reject(U("image_upload", { slug: "ia", name: "big.png", mime: "image/png", data: Buffer.alloc(3 * 1024 * 1024 + 1).toString("base64") }), /3 MB/);
+  await U("image_upload", { slug: "ib", name: "same.png", mime: "image/png", data: png(1) }); // same picture is fine in another profile's bank
+  assert.equal((await profileImages("ia")).length, 2);
+  assert.equal((await profileImages("ib")).length, 1);
+  assert.equal(Buffer.from((await imageData(a1.id)).data).toString(), "fake-png-1");
+
+  const pick = await F("image_pick", { slug: "ia" });
+  assert.equal(pick.image.id, a1.id);
+  assert.equal(pick.left, 1);
+  assert.equal(Buffer.from(pick.image.data, "base64").toString(), "fake-png-1");
+
+  await F("queue_post", { slug: "ia", theme: "x", post_type: "proof", body: "A real post about something that happened this week at the studio, with a number: 12.", humanizer_score: GOOD });
+  await F("queue_post", { slug: "ib", theme: "y", post_type: "proof", body: "Another profile writes about a completely different thing: a pricing change and what it cost.", humanizer_score: GOOD });
+  const postA = (await query("SELECT id FROM posts WHERE profile_id=(SELECT id FROM profiles WHERE slug='ia')"))[0].id;
+  const postB = (await query("SELECT id FROM posts WHERE profile_id=(SELECT id FROM profiles WHERE slug='ib')"))[0].id;
+  await reject(F("image_use", { slug: "ib", id: a1.id, post_id: postB }), /not in this profile's bank/);
+  await reject(F("image_use", { slug: "ia", id: a1.id, post_id: postB }), /not this profile's/);
+  await F("image_use", { slug: "ia", id: a1.id, post_id: postA });
+  await reject(F("image_use", { slug: "ia", id: a1.id, post_id: postA }), /already used/);
+  assert.notEqual((await F("image_pick", { slug: "ia" })).image.id, a1.id, "a used picture is never picked again");
+  assert.equal((await F("image_pick", { slug: "ib" })).image.name, "same.png");
+  await U("delete_profile", { slug: "ia", confirm: "ia" });
+  assert.equal((await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id IN (SELECT id FROM profiles WHERE slug='ia')"))[0].n, 0);
+});

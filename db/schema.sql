@@ -220,6 +220,24 @@ CREATE TABLE IF NOT EXISTS agent_reports (
 );
 CREATE INDEX IF NOT EXISTS agent_reports_idx ON agent_reports(profile_id, agent, at);
 
+-- Image bank: every picture belongs to exactly one profile. Nobody else can pick it, and a picture is used once.
+CREATE TABLE IF NOT EXISTS profile_images (
+  id           SERIAL PRIMARY KEY,
+  profile_id   INT NOT NULL REFERENCES profiles(id),
+  name         TEXT NOT NULL DEFAULT '',
+  mime         TEXT NOT NULL,
+  bytes        INT NOT NULL,
+  sha          TEXT NOT NULL,                            -- the same picture cannot be added twice to one profile
+  data         BYTEA NOT NULL,
+  note         TEXT NOT NULL DEFAULT '',
+  used_post_id INT REFERENCES posts(id),
+  used_at      TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (profile_id, sha)
+);
+CREATE INDEX IF NOT EXISTS profile_images_idx ON profile_images(profile_id, used_at);
+ALTER TABLE profile_images ENABLE ROW LEVEL SECURITY;
+
 -- Row-level security with no policies: on Supabase this shuts the public API (anon / authenticated
 -- keys) out of every table. The dashboard connects with the database role, which bypasses RLS.
 -- Prospect names and companies are personal data and must never be readable through the API.

@@ -4,6 +4,7 @@
 //   fleetAction(action, body)  - what Claude Code may do (bearer token). It can
 //                                queue drafts but can NEVER approve, send or post.
 //   uiAction(action, body)     - what the signed-in human may do. Approvals live here only.
+import { createHash } from "node:crypto";
 import { query } from "./db.mjs";
 
 export class FleetError extends Error {
@@ -792,6 +793,70 @@ async function regenApply(b) {
   return { ok: true };
 }
 
+/**
+ * Image bank. Every picture belongs to one profile and is only ever listed, picked or used for that profile.
+ * Upload and delete are the owner's. The worker may pick an unused picture for a post and mark it used (once).
+ * Stored in the database (3 MB each, 200 per profile), so no extra storage plan is needed yet.
+ */
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const IMAGE_MAX = 3 * 1024 * 1024, IMAGE_PER_PROFILE = 200;
+
+async function imageUpload(b) {
+  const p = await getProfile(b.slug);
+  const mime = String(b.mime || "");
+  if (!IMAGE_TYPES.has(mime)) throw new FleetError("only PNG, JPG or WEBP pictures", 422);
+  const data = Buffer.from(String(b.data || ""), "base64");
+  if (!data.length) throw new FleetError("empty picture", 422);
+  if (data.length > IMAGE_MAX) throw new FleetError("picture is over 3 MB: make it smaller", 422);
+  const n = (await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id=$1", [p.id]))[0].n;
+  if (n >= IMAGE_PER_PROFILE) throw new FleetError(`this profile already has ${IMAGE_PER_PROFILE} pictures`, 409);
+  const sha = createHash("sha256").update(data).digest("hex");
+  if ((await query("SELECT 1 FROM profile_images WHERE profile_id=$1 AND sha=$2", [p.id, sha])).length) throw new FleetError("this picture is already in the bank", 409);
+  const r = await query("INSERT INTO profile_images (profile_id,name,mime,bytes,sha,data) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [p.id, String(b.name || "").slice(0, 120), mime, data.length, sha, data]);
+  return { ok: true, id: r[0].id };
+}
+
+async function imageDelete(b) {
+  const r = await query("DELETE FROM profile_images WHERE id=$1 RETURNING id", [Number(b.id) || 0]);
+  if (!r.length) throw new FleetError("not found", 404);
+  return { ok: true };
+}
+
+/** The bank of one profile, without the picture bytes. Returns null when the table does not exist yet (database not updated). */
+export async function profileImages(slug) {
+  try {
+    const p = await getProfile(slug);
+    return await query("SELECT id, name, bytes, note, used_at, used_post_id FROM profile_images WHERE profile_id=$1 ORDER BY used_at NULLS FIRST, id", [p.id]);
+  } catch (e) { if (e instanceof FleetError) throw e; return null; }
+}
+
+/** One picture's bytes for the dashboard. */
+export async function imageData(id) {
+  const r = await query("SELECT mime, data FROM profile_images WHERE id=$1", [Number(id) || 0]);
+  return r.length ? r[0] : null;
+}
+
+/** Oldest unused picture of this profile only, as base64 for the worker. null = the bank is empty: the owner must be told. */
+async function imagePick(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("SELECT id, name, mime, data FROM profile_images WHERE profile_id=$1 AND used_at IS NULL ORDER BY id LIMIT 1", [p.id]);
+  const left = (await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id=$1 AND used_at IS NULL", [p.id]))[0].n;
+  if (!r.length) return { image: null, left: 0 };
+  return { image: { id: r[0].id, name: r[0].name, mime: r[0].mime, data: Buffer.from(r[0].data).toString("base64") }, left: left - 1 };
+}
+
+/** A picture goes on one post, once. A profile can only use its own pictures and its own posts. */
+async function imageUse(b) {
+  const p = await getProfile(b.slug);
+  const img = await query("SELECT id, used_at FROM profile_images WHERE id=$1 AND profile_id=$2", [Number(b.id) || 0, p.id]);
+  if (!img.length) throw new FleetError("that picture is not in this profile's bank", 403);
+  if (img[0].used_at) throw new FleetError("that picture was already used", 409);
+  const post = await query("SELECT id FROM posts WHERE id=$1 AND profile_id=$2", [Number(b.post_id) || 0, p.id]);
+  if (!post.length) throw new FleetError("that post is not this profile's", 403);
+  await query("UPDATE profile_images SET used_at=now(), used_post_id=$2 WHERE id=$1", [img[0].id, post[0].id]);
+  return { ok: true };
+}
+
 async function pendingConnections() {
   const off = await pausedSlugs();
   const pending = await query(
@@ -1277,6 +1342,8 @@ const FLEET = {
   queue_draft: queueDraft,
   regen_queue: regenQueue,
   regen_apply: regenApply,
+  image_pick: imagePick,
+  image_use: imageUse,
   due_followups: dueFollowups,
   record_reply: recordReply,
   queue_post: queuePost,
@@ -1301,7 +1368,7 @@ export async function fleetAction(action, body = {}) {
 const PAUSED_BLOCKS = new Set([
   "due_replies", "reply_sent", "reply_failed", "claim_daily", "assign_send_times", "due_to_send", "find_candidates", "verify_match",
   "record_outreach", "claim", "queue_draft", "due_followups", "record_reply", "queue_post", "queue_engagement", "approved_posts",
-  "record_posted", "find_prospect", "import_prospects", "pool_check",
+  "record_posted", "find_prospect", "import_prospects", "pool_check", "image_pick", "image_use",
 ]);
 
 const APPROVABLE = {
@@ -1361,6 +1428,7 @@ async function deleteProfile(b) {
     await query(`DELETE FROM replies WHERE profile_id=$1 OR prospect_id IN (SELECT id FROM prospects WHERE owner_profile_id=$1)`, [p.id]);
     await query("DELETE FROM engagements WHERE profile_id=$1", [p.id]);
     await query("DELETE FROM drafts WHERE profile_id=$1", [p.id]);
+    await query("DELETE FROM profile_images WHERE profile_id=$1", [p.id]);
     await query("DELETE FROM posts WHERE profile_id=$1", [p.id]);
     await query("DELETE FROM profile_stats WHERE profile_id=$1", [p.id]);
     await query("DELETE FROM connected_accounts WHERE profile_id=$1", [p.id]);
@@ -1409,6 +1477,8 @@ const UI = {
   },
   // Power switch: off = the watcher skips this profile (no sign-in window, scan, score or sign-out check). Nothing is deleted.
   regenerate: regenRequest,
+  image_upload: imageUpload,
+  image_delete: imageDelete,
   async set_profile_active(b) {
     const p = await getProfile(b.slug);
     await setSetting(`profile_off:${p.slug}`, b.active ? "0" : "1");

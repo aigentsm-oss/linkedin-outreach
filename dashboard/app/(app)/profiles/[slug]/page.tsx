@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSession } from "../../../../lib/guard";
-import { profileDetail, getCard, ownerProfiles, accountsOverview, FleetError } from "../../../../lib/fleet.mjs";
+import { profileDetail, getCard, ownerProfiles, accountsOverview, profileImages, FleetError } from "../../../../lib/fleet.mjs";
+import ImageBank from "../../../components/ImageBank";
 import ProfileSettings from "../../../components/ProfileSettings";
 import ConnectCards from "../../../components/ConnectCards";
 import { scoreAdvice } from "../../../../lib/advice.mjs";
@@ -14,8 +15,8 @@ export const dynamic = "force-dynamic";
 
 export default async function ProfileDetail({ params }: { params: { slug: string } }) {
   requireSession();
-  let d: any, card: any, mine: any, acct: any;
-  try { [d, card, mine, acct] = await Promise.all([profileDetail(params.slug), getCard(params.slug), ownerProfiles().then((r: any[]) => r.find((x) => x.slug === params.slug)), accountsOverview().then((r: any[]) => r.find((x) => x.slug === params.slug))]); }
+  let d: any, card: any, mine: any, acct: any, images: any[] | null;
+  try { [d, card, mine, acct, images] = await Promise.all([profileDetail(params.slug), getCard(params.slug), ownerProfiles().then((r: any[]) => r.find((x) => x.slug === params.slug)), accountsOverview().then((r: any[]) => r.find((x) => x.slug === params.slug)), profileImages(params.slug)]); }
   catch (e) { if (e instanceof FleetError && e.code === 404) notFound(); throw e; }
   const p = d.profile;
   const latest = d.audits.length ? d.audits[d.audits.length - 1] : null;
@@ -70,6 +71,8 @@ export default async function ProfileDetail({ params }: { params: { slug: string
       {mine ? <ProfileSettings p={mine} /> : null}
 
       {acct ? <div style={{ marginTop: 15 }}><ConnectCards senders={[acct]} single /></div> : null}
+
+      <ImageBank slug={p.slug} name={p.name} images={images} />
 
       <div className="card" style={{ marginTop: 15 }}>
         <div className="cardtitle">People<Link href="/people" className="btn">See all people</Link></div>
