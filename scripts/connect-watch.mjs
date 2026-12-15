@@ -130,7 +130,8 @@ function runScan(s, env, base, _chrome) {
       // Success is what the dashboard says, not what the agent says: a draft card must exist now.
       try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "scan_queue" }) }); const j = await r.json(); done(code === 0 && !(j.scan || []).some((x) => x.slug === s.slug)); }
       catch { done(false); }
-      if (code !== 0) console.error(out.slice(-600));
+      if (/not logged in/i.test(out)) console.error("The scan agent (Claude Code) is not signed in. In this terminal run:  claude  then type  /login  and finish in the browser. The scan retries by itself.");
+      else if (code !== 0) console.error(out.slice(-600));
     });
   });
 }
@@ -197,7 +198,8 @@ async function main() {
 
       // Every minute: a connected LinkedIn window that now shows a sign-in page was signed out. Say so on the dashboard.
       if (round++ % 15 === 0) {
-        const { accounts } = await api("connected_accounts");
+        // an older deployed server may not know this action yet; skip the check then
+        const { accounts = [] } = await api("connected_accounts").catch(() => ({}));
         for (const a of accounts.filter((x) => x.provider === "linkedin")) {
           const urls = await tabs(portFor(a.slug));
           if (urls && urls.length && !signedIn("linkedin", urls) && urls.some(signedOutPage)) {
