@@ -646,6 +646,17 @@ async function scanQueue() {
   return { scan: rows.filter((r) => r.linkedin_ok && (r.card_status === "none" || (r.bni_ok && again.has(r.slug)))) };
 }
 
+/** Senders whose voice card the owner approved and whose profile has no score yet: the score and the rewrites come after the approval. */
+async function scoreQueue() {
+  const rows = await query(
+    `SELECT p.slug, p.name, p.linkedin_url FROM profiles p
+      WHERE p.card_status='approved' AND p.score IS NULL
+        AND EXISTS (SELECT 1 FROM connected_accounts a WHERE a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected')
+      ORDER BY p.id`
+  );
+  return { score: rows };
+}
+
 /** One row per sender with both providers, so the Connect page can show every sender at once (5 now, more later). */
 export async function accountsOverview() {
   const profiles = await query("SELECT id, slug, name, linkedin_url, bni_member, bni_url, chapter, score, outreach_unlock, card_status FROM profiles ORDER BY id");
@@ -1182,6 +1193,7 @@ const FLEET = {
   card_save: cardSave,
   pending_connections: pendingConnections,
   scan_queue: scanQueue,
+  score_queue: scoreQueue,
   connected_accounts: connectedAccounts,
   account_status: accountStatus,
   record_outreach: recordOutreach,

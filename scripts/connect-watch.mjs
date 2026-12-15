@@ -107,11 +107,17 @@ const chromePath = () => [process.env["ProgramFiles"], process.env["ProgramFiles
 /** Runs the li-fleet-scan skill for one profile in a headless Claude, attached to that profile's own signed-in Chrome
  *  window (same debug port the sign-in used). The model defaults to Haiku; set SCAN_MODEL to change it.
  *  The agent may only drive that browser and call fleet.py; it never types a password. */
-export function scanCommand(slug, base, token, port) {
+export function scanCommand(slug, base, token, port, kind = "scan") {
   const mcp = JSON.stringify({ mcpServers: { browser: process.platform === "win32"
     ? { command: "cmd", args: ["/c", "npx", "@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] }
     : { command: "npx", args: ["@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] } } });
-  const prompt = `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
+  const prompt = kind === "score"
+    ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
+      `Its voice card is already approved: read it with python fleet/fleet.py context ${slug}. The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
+      `Score with li-profile, write the headline and About rewrites in that voice, record them with fleet.py raw audit_record, then stop. ` +
+      `Do NOT apply anything to LinkedIn: the owner approves the rewrites on the Approvals page first. ` +
+      `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
+    : `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
     `The account is already connected and its Chrome window is open: use the mcp__browser__ tools, skip step 1 and step 8. ` +
     `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop. ` +
     `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`;
@@ -120,8 +126,8 @@ export function scanCommand(slug, base, token, port) {
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
 
-function runScan(s, env, base, _chrome) {
-  const { args, env: childEnv } = scanCommand(s.slug, base, env.FLEET_TOKEN, portFor(s.slug));
+function runScan(s, env, base, kind = "scan") {
+  const { args, env: childEnv } = scanCommand(s.slug, base, env.FLEET_TOKEN, portFor(s.slug), kind);
   return new Promise((done) => {
     const p = spawn("claude", args, { cwd: ROOT, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -130,7 +136,7 @@ function runScan(s, env, base, _chrome) {
     p.on("close", async (code) => {
       // Success is what the dashboard says, not what the agent says: a draft card must exist now.
       let ok = false;
-      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "scan_queue" }) }); const j = await r.json(); ok = code === 0 && !(j.scan || []).some((x) => x.slug === s.slug); } catch {}
+      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: kind + "_queue" }) }); const j = await r.json(); ok = code === 0 && !(j[kind] || []).some((x) => x.slug === s.slug); } catch {}
       if (!ok) console.error(out.slice(-700)); // the agent's last words: why a scan did not finish
       done(ok);
       if (/not logged in/i.test(out)) console.error("The scan agent (Claude Code) is not signed in. In this terminal run:  claude  then type  /login  and finish in the browser. The scan retries by itself.");
@@ -152,7 +158,7 @@ async function main() {
   };
   const tabs = async (port) => { try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === "page").map((t) => t.url); } catch { return null; } };
   const open = new Map(); // "slug|provider" -> started at
-  const cooldown = new Map(); // slug -> time before which a failed scan is not retried
+  const cooldown = new Map(); // "scan:slug" or "score:slug" -> time before which a failed scan is not retried
   let scanning = "", round = 0;
   const wiped = new Set(); // slugs whose browser was already reset in this run
   console.log("Watching for Connect clicks on", base, "(Ctrl+C to stop)");
@@ -211,16 +217,19 @@ async function main() {
         }
       }
 
-      // Connected accounts get their own pages read (voice card + strategy card draft), one profile at a time.
+      // One job at a time. First the scan (voice + strategy card draft). After the owner approves a card, the profile score and rewrites.
       if (!scanning) {
         const { scan } = await api("scan_queue");
-        const next = scan.find((s) => !(cooldown.get(s.slug) > Date.now()));
-        if (next) {
-          scanning = next.slug;
-          console.log(`Scanning ${next.name} ...`);
-          runScan(next, env, base, chrome).then((ok) => {
-            console.log(ok ? `Scan finished for ${next.name}. The draft card is on the dashboard.` : `Scan did not finish for ${next.name}; will retry in 10 minutes.`);
-            if (!ok) cooldown.set(next.slug, Date.now() + 10 * 60_000);
+        const { score = [] } = await api("score_queue").catch(() => ({})); // an older server may not know this yet
+        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" }))];
+        const job = jobs.find((j) => !(cooldown.get(j.kind + ":" + j.x.slug) > Date.now()));
+        if (job) {
+          const { x, kind } = job, key = kind + ":" + x.slug;
+          scanning = key;
+          console.log(kind === "scan" ? `Scanning ${x.name} ...` : `Scoring ${x.name} (approved voice card) ...`);
+          runScan(x, env, base, kind).then((ok) => {
+            console.log(ok ? (kind === "scan" ? `Scan finished for ${x.name}. The draft card is on the dashboard.` : `Score saved for ${x.name}. Rewrites wait on the Approvals page.`) : `${kind === "scan" ? "Scan" : "Score"} did not finish for ${x.name}; will retry in 10 minutes.`);
+            if (!ok) cooldown.set(key, Date.now() + 10 * 60_000);
             scanning = "";
           });
         }

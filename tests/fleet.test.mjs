@@ -740,3 +740,15 @@ test("connect watcher: a clearly different person is reset automatically, a part
   const { accounts } = await F("connected_accounts");
   assert.ok(Array.isArray(accounts));
 });
+
+test("score queue: only after the voice card is approved, and only until a score exists", async () => {
+  await F("profile_upsert", { slug: "sq", name: "SQ", themes: ["x"] });
+  await F("account_status", { slug: "sq", provider: "linkedin", status: "connected" });
+  assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sq"), "no card yet: nothing to score");
+  await F("card_save", { slug: "sq", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", network: ["Law"], wants: ["Clients"], gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
+  assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sq"), "draft card: still waiting for the owner");
+  await U("card_approve", { slug: "sq" });
+  assert.ok((await F("score_queue")).score.some((s) => s.slug === "sq"), "approved card, no score: score it");
+  await F("audit_record", { slug: "sq", score: 55, breakdown: {} });
+  assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sq"), "scored: done");
+});

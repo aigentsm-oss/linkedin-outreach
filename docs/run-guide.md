@@ -123,3 +123,10 @@ With `--fresh`, every new **Connect** on a profile with no open window first mov
 `.fleet-work/browser-old/`, so no earlier Google or LinkedIn login is offered. The cost: pressing **Check again** on a profile
 whose window is closed signs it out, so you sign in again. Without `--fresh`, a wrong person is still caught after sign-in
 and the window is reset once.
+
+### Order of the automatic jobs
+
+1. **Scan** (after Connect): reads the sender's own LinkedIn (and BNI) and saves a **draft** voice card and strategy card.
+2. You review and **approve** the card on the dashboard.
+3. **Score** (after approval): the watcher scores the profile out of 100 with `li-profile` and writes headline and About
+   rewrites in the approved voice. The rewrites wait on the **Approvals** page. Nothing is changed on LinkedIn until you approve.
