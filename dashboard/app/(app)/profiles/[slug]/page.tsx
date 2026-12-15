@@ -38,6 +38,8 @@ export default async function ProfileDetail({ params }: { params: { slug: string
         <Metric label="Replied" value={counts.replied || 0} foot={`${p.daily_invite_cap} requests a day at most`} />
       </div>
 
+      <div style={{ marginBottom: 15 }}><PlanEditor card={card} /></div>
+
       <div className="grid two" style={{ marginBottom: 15 }}>
         <div className="card">
           <div className="cardtitle">Profile strength</div>
@@ -69,10 +71,8 @@ export default async function ProfileDetail({ params }: { params: { slug: string
 
       {acct ? <div style={{ marginTop: 15 }}><ConnectCards senders={[acct]} single /></div> : null}
 
-      <PlanEditor card={card} />
-
       <div className="card" style={{ marginTop: 15 }}>
-        <div className="cardtitle">People <Link href="/people" className="btn">See all people</Link></div>
+        <div className="cardtitle">People<Link href="/people" className="btn">See all people</Link></div>
         {d.prospects.length === 0 && <div className="sub">No one picked yet.</div>}
         {d.prospects.slice(0, 6).map((x: any) => (
           <Link key={x.id} href={`/inbox?lead=${x.id}`} className="listrow" style={{ color: "inherit" }}>

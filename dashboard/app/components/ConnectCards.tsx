@@ -127,7 +127,7 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
 export default function ConnectCards({ senders, single }: { senders: any[]; single?: boolean }) {
   if (senders.length === 0) return <div className="card empty">No profiles yet. Add a profile first.</div>;
   return (
-    <div className="grid" style={{ gridTemplateColumns: single ? "1fr" : "repeat(auto-fill,minmax(360px,1fr))" }}>
+    <div className="grid" style={{ gridTemplateColumns: single ? "1fr" : "repeat(auto-fill,minmax(360px,1fr))", alignItems: "start" }}>
       {senders.map((s) => {
         const unlocked = s.score != null && s.score >= s.outreach_unlock;
         return (
