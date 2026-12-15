@@ -11,7 +11,7 @@ export default async function FollowUps() {
   requireSession();
   const fup = await followupMode();
   const profiles: any[] = await overview();
-  const groups = await Promise.all(profiles.map(async (p) => ({ p, due: ((await fleetAction("due_followups", { slug: p.slug })) as any).due as any[] })));
+  const groups = await Promise.all(profiles.map(async (p) => ({ p, due: ((await fleetAction("due_followups", { slug: p.slug }).catch(() => ({ due: [] }))) as any).due as any[] })));
   const total = groups.reduce((n, g) => n + g.due.length, 0);
   return (
     <>
