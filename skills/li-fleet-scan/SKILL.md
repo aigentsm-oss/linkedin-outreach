@@ -67,7 +67,7 @@ Passwords are never typed or stored.
 6. **Write the strategy card** (`strategy`), from what you actually saw:
    - `sells`: what they offer, in their words.
    - `network`: industries already in their connections (up to 8).
-   - `wants`: who they want to meet (the BNI ideal referral and "looking for").
+   - `wants`: who they want to meet (the BNI ideal referral and "looking for"). Never leave it empty: the owner cannot approve the card without it. If the page does not say, infer 2 or 3 kinds of buyers or referral partners from what they sell, and say in `voice` that this part is inferred.
    - `gap_categories`: industries they want or fit that their network lacks (3 to 6).
      Prefer categories that include people who could use their offer even if they
      do not work in that field.

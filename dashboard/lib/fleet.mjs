@@ -1231,8 +1231,18 @@ const FLEET = {
 export async function fleetAction(action, body = {}) {
   const f = FLEET[action];
   if (!f) throw new FleetError(`unknown action '${action}'`, 404);
+  // A paused profile does no work: no invites, first messages, follow-ups, replies, posts or comments. Profile, card, account and report actions stay open.
+  if (PAUSED_BLOCKS.has(action) && body && body.slug && (await pausedSlugs()).has(body.slug)) {
+    throw new FleetError(`profile '${body.slug}' is paused (switched off on the dashboard). Do no work for it until it is switched on.`, 409);
+  }
   return f(body);
 }
+
+const PAUSED_BLOCKS = new Set([
+  "due_replies", "reply_sent", "reply_failed", "claim_daily", "assign_send_times", "due_to_send", "find_candidates", "verify_match",
+  "record_outreach", "claim", "queue_draft", "due_followups", "record_reply", "queue_post", "queue_engagement", "approved_posts",
+  "record_posted", "find_prospect", "import_prospects", "pool_check",
+]);
 
 const APPROVABLE = {
   draft: { table: "drafts", col: "approval" },

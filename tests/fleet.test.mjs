@@ -767,4 +767,9 @@ test("pause switch: a paused profile is skipped by every watcher queue, and come
   assert.ok(!(await F("connected_accounts")).accounts.some((s) => s.slug === "pz"), "paused: no sign-out check");
   await U("set_profile_active", { slug: "pz", active: true });
   assert.ok((await F("scan_queue")).scan.some((s) => s.slug === "pz"), "on again: scanned");
+  await U("set_profile_active", { slug: "pz", active: false });
+  await reject(F("claim", { slug: "pz", n: 1 }), /paused/);
+  await reject(F("queue_post", { slug: "pz" }), /paused/);
+  await reject(F("due_followups", { slug: "pz" }), /paused/);
+  await F("profile_get", { slug: "pz" }); // reading the profile still works
 });
