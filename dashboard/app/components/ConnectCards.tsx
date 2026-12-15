@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAct } from "./act";
 import { Avatar, Pill } from "./bits";
+import ActiveSwitch from "./ActiveSwitch";
 
 const LABEL: Record<string, { text: string; tone: "" | "green" | "amber" | "red" }> = {
   not_connected: { text: "Not connected", tone: "" },
@@ -130,14 +131,15 @@ export default function ConnectCards({ senders }: { senders: any[] }) {
       {senders.map((s) => {
         const unlocked = s.score != null && s.score >= s.outreach_unlock;
         return (
-          <div className="card" key={s.slug}>
+          <div className="card" key={s.slug} style={s.active === false ? { opacity: 0.6 } : undefined}>
             <div className="listrow" style={{ paddingTop: 0 }}>
               <Avatar name={s.name} />
               <div className="grow">
-                <div className="name">{s.name}</div>
+                <div className="name">{s.name}{s.active === false ? <> <Pill tone="amber">Paused</Pill></> : null}</div>
                 <div className="sub">Profile strength {s.score ?? "not checked"} · outreach {unlocked ? "unlocked" : `locked (needs ${s.outreach_unlock})`}</div>
                 <div className="sub">{s.card_status === "approved" ? "Voice card approved" : s.card_status === "draft" ? "Voice card is a draft: open Voice & plan to approve it" : s.linkedin.status === "connected" ? "Reading this profile now. The draft voice card appears here when it is done." : "Connect LinkedIn to start reading this profile."}</div>
               </div>
+              <ActiveSwitch slug={s.slug} name={s.name} active={s.active !== false} />
               <Link href={`/profiles/${s.slug}`} className="btn">Voice &amp; plan</Link>
             </div>
             <Row slug={s.slug} provider="linkedin" a={s.linkedin} url={s.linkedin_url} />

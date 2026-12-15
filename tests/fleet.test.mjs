@@ -752,3 +752,19 @@ test("score queue: only after the voice card is approved, and only until a score
   await F("audit_record", { slug: "sq", score: 55, breakdown: {} });
   assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sq"), "scored: done");
 });
+
+test("pause switch: a paused profile is skipped by every watcher queue, and comes back when switched on", async () => {
+  const { ownerProfiles } = await import("../dashboard/lib/fleet.mjs");
+  await F("profile_upsert", { slug: "pz", name: "PZ", themes: ["x"] });
+  await U("connect_account", { slug: "pz", provider: "linkedin", account_url: "https://www.linkedin.com/in/pz-person/" });
+  const inPending = async () => (await F("pending_connections")).pending.some((r) => r.slug === "pz");
+  assert.equal(await inPending(), true);
+  await U("set_profile_active", { slug: "pz", active: false });
+  assert.equal(await inPending(), false, "paused: no sign-in window");
+  assert.equal((await ownerProfiles()).find((p) => p.slug === "pz").active, false);
+  await F("account_status", { slug: "pz", provider: "linkedin", status: "connected" });
+  assert.ok(!(await F("scan_queue")).scan.some((s) => s.slug === "pz"), "paused: no scan");
+  assert.ok(!(await F("connected_accounts")).accounts.some((s) => s.slug === "pz"), "paused: no sign-out check");
+  await U("set_profile_active", { slug: "pz", active: true });
+  assert.ok((await F("scan_queue")).scan.some((s) => s.slug === "pz"), "on again: scanned");
+});

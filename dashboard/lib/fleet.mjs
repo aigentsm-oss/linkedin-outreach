@@ -630,7 +630,8 @@ async function accountStatus(b) {
 
 /** Accounts the dashboard shows as connected, so the watcher can notice when one is signed out. */
 async function connectedAccounts() {
-  return { accounts: await query("SELECT p.slug, p.name, a.provider FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='connected' ORDER BY p.id") };
+  const off = await pausedSlugs();
+  return { accounts: (await query("SELECT p.slug, p.name, a.provider FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='connected' ORDER BY p.id")).filter((r) => !off.has(r.slug)) };
 }
 
 /** Senders whose own pages still need reading: connected, and no card yet (or a draft that has not seen their BNI page). */
@@ -643,7 +644,8 @@ async function scanQueue() {
       WHERE p.card_status IN ('none','draft') GROUP BY p.id ORDER BY p.id`
   );
   const again = new Set((await query("SELECT key FROM settings WHERE key LIKE 'scan_bni:%' AND value='1'")).map((r) => r.key.slice(9)));
-  return { scan: rows.filter((r) => r.linkedin_ok && (r.card_status === "none" || (r.bni_ok && again.has(r.slug)))) };
+  const off = await pausedSlugs();
+  return { scan: rows.filter((r) => !off.has(r.slug) && r.linkedin_ok && (r.card_status === "none" || (r.bni_ok && again.has(r.slug)))) };
 }
 
 /** Senders whose voice card the owner approved and whose profile has no score yet: the score and the rewrites come after the approval. */
@@ -654,16 +656,18 @@ async function scoreQueue() {
         AND EXISTS (SELECT 1 FROM connected_accounts a WHERE a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected')
       ORDER BY p.id`
   );
-  return { score: rows };
+  const off = await pausedSlugs();
+  return { score: rows.filter((r) => !off.has(r.slug)) };
 }
 
 /** One row per sender with both providers, so the Connect page can show every sender at once (5 now, more later). */
 export async function accountsOverview() {
   const profiles = await query("SELECT id, slug, name, linkedin_url, bni_member, bni_url, chapter, score, outreach_unlock, card_status FROM profiles ORDER BY id");
   const acc = await query("SELECT * FROM connected_accounts");
+  const off = await pausedSlugs();
   return profiles.map((p) => {
     const by = (prov) => acc.find((a) => a.profile_id === p.id && a.provider === prov) || { status: "not_connected", note: "", account_url: null, last_checked_at: null };
-    return { ...p, linkedin: by("linkedin"), bni: by("bni") };
+    return { ...p, active: !off.has(p.slug), linkedin: by("linkedin"), bni: by("bni") };
   });
 }
 
@@ -725,13 +729,18 @@ async function cardSave(b) {
 }
 
 /** Connections the owner asked for that the worker has not checked yet. */
+/** Slugs the owner switched off. The watcher skips them; the profile and its data stay. Stored as settings 'profile_off:<slug>'='1'. */
+async function pausedSlugs() {
+  return new Set((await query("SELECT key FROM settings WHERE key LIKE 'profile_off:%' AND value='1'")).map((r) => r.key.slice("profile_off:".length)));
+}
+
 async function pendingConnections() {
-  return {
-    pending: await query(
-      `SELECT p.slug, p.name, a.provider, a.account_url, p.linkedin_url, p.bni_url, p.chapter, p.card_status
-         FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='pending' ORDER BY a.requested_at`
-    ),
-  };
+  const off = await pausedSlugs();
+  const pending = await query(
+    `SELECT p.slug, p.name, a.provider, a.account_url, p.linkedin_url, p.bni_url, p.chapter, p.card_status
+       FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='pending' ORDER BY a.requested_at`
+  );
+  return { pending: pending.filter((r) => !off.has(r.slug)) };
 }
 
 // ---------- discovery by LinkedIn search, and the match check ----------
@@ -1025,7 +1034,8 @@ export async function workspaceInfo() {
 export async function ownerProfiles() {
   const rows = await query("SELECT slug, name, daily_invite_cap, weekly_post_target, outreach_unlock FROM profiles ORDER BY id");
   const on = new Set((await query("SELECT key FROM settings WHERE key LIKE 'bni_read:%' AND value='on'")).map((r) => r.key.slice("bni_read:".length)));
-  return rows.map((r) => ({ ...r, bni_read: on.has(r.slug) }));
+  const off = await pausedSlugs();
+  return rows.map((r) => ({ ...r, bni_read: on.has(r.slug), active: !off.has(r.slug) }));
 }
 
 // ---------- the shared pool ----------
@@ -1326,6 +1336,12 @@ const UI = {
     await setSetting("owner_name", String(b.name || "").trim().slice(0, 80));
     await setSetting("owner_city", String(b.city || "").trim().slice(0, 80));
     return { ok: true, ...(await workspaceInfo()) };
+  },
+  // Power switch: off = the watcher skips this profile (no sign-in window, scan, score or sign-out check). Nothing is deleted.
+  async set_profile_active(b) {
+    const p = await getProfile(b.slug);
+    await setSetting(`profile_off:${p.slug}`, b.active ? "0" : "1");
+    return { ok: true, active: !!b.active };
   },
   async set_bni_read(b) {
     const p = await getProfile(b.slug);

@@ -2,8 +2,9 @@
 import { useState } from "react";
 import { useAct } from "./act";
 import { Tip } from "./bits";
+import ActiveSwitch from "./ActiveSwitch";
 
-type P = { slug: string; name: string; daily_invite_cap: number; weekly_post_target: number; outreach_unlock: number; bni_read: boolean };
+type P = { slug: string; name: string; active?: boolean; daily_invite_cap: number; weekly_post_target: number; outreach_unlock: number; bni_read: boolean };
 
 /** Settings for one profile only: its daily requests, weekly posts, the score needed to start, and whether it may read BNI Connect. */
 export default function ProfileSettings({ p }: { p: P }) {
@@ -30,6 +31,13 @@ export default function ProfileSettings({ p }: { p: P }) {
         <button className="btn primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save settings"}</button>
         {saved ? <span className="sub">Saved</span> : null}
         {err ? <span className="err">{err}</span> : null}
+      </div>
+      <div className="listrow" style={{ marginTop: 10 }}>
+        <div className="grow">
+          <div className="name">Active<Tip text="Off pauses this profile: the watcher opens no sign-in window and runs no scan or score for it. The profile and its data stay. This is not delete." /></div>
+          <div className="sub">{p.active === false ? "Paused. The watcher skips this profile." : "On. The watcher works on this profile."}</div>
+        </div>
+        <ActiveSwitch slug={p.slug} name={p.name} active={p.active !== false} />
       </div>
       <div className="listrow" style={{ marginTop: 10 }}>
         <div className="grow">
