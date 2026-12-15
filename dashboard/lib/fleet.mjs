@@ -487,7 +487,8 @@ export async function pendingQueue() {
       FROM engagements e JOIN profiles pf ON pf.id=e.profile_id WHERE e.approval='pending'`);
   const vers = await query(`SELECT 'profile_version' AS entity, v.id, pf.slug, 'profile: ' || v.section AS label, v.after_text AS body, NULL::numeric AS score, '' AS who, '' AS company, '' AS url, v.created_at, NULL::timestamptz AS slot_at
       FROM profile_versions v JOIN profiles pf ON pf.id=v.profile_id WHERE v.approval='pending'`);
-  return [...vers, ...posts, ...drafts, ...eng].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const asking = await regenKeys();
+  return [...vers, ...posts, ...drafts, ...eng].map((x) => ({ ...x, regen: asking.has(`${x.entity}:${x.id}`) })).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
 }
 
 export async function toDoQueue() {
@@ -732,6 +733,63 @@ async function cardSave(b) {
 /** Slugs the owner switched off. The watcher skips them; the profile and its data stay. Stored as settings 'profile_off:<slug>'='1'. */
 async function pausedSlugs() {
   return new Set((await query("SELECT key FROM settings WHERE key LIKE 'profile_off:%' AND value='1'")).map((r) => r.key.slice("profile_off:".length)));
+}
+
+/**
+ * Regenerate: the owner asks for a fresh version of an item still waiting for approval.
+ * The request is a setting 'regen:<entity>:<id>' = {note, at}. The watcher rewrites the text and the request is deleted.
+ */
+const REGEN = { draft: ["drafts", "body", "approval"], post: ["posts", "body", "status"], engagement: ["engagements", "body", "approval"], profile_version: ["profile_versions", "after_text", "approval"] };
+
+async function regenRequest(b) {
+  const m = REGEN[b.entity];
+  if (!m) throw new FleetError("bad entity");
+  const id = Number(b.id) || 0;
+  const r = await query(`SELECT ${m[2]} AS st FROM ${m[0]} WHERE id=$1`, [id]);
+  if (!r.length) throw new FleetError("not found", 404);
+  if (r[0].st !== "pending") throw new FleetError(`already ${r[0].st}`, 409);
+  await setSetting(`regen:${b.entity}:${id}`, JSON.stringify({ note: String(b.note || "").slice(0, 300), at: new Date().toISOString() }));
+  return { ok: true };
+}
+
+async function regenKeys() {
+  return new Set((await query("SELECT key FROM settings WHERE key LIKE 'regen:%'")).map((r) => r.key.slice(6)));
+}
+
+/** Requests the watcher should rewrite now. Requests for items that are no longer pending, or whose profile is paused, are dropped or skipped. */
+async function regenQueue() {
+  const off = await pausedSlugs();
+  const out = [];
+  for (const s of await query("SELECT key, value FROM settings WHERE key LIKE 'regen:%'")) {
+    const [entity, idText] = s.key.slice(6).split(":");
+    const m = REGEN[entity], id = Number(idText);
+    const r = m ? await query(`SELECT t.${m[1]} AS text, t.${m[2]} AS st, pf.slug, pf.name${entity === "profile_version" ? ", t.section AS label" : entity === "post" ? ", t.post_type AS label" : ", t.kind AS label"} FROM ${m[0]} t JOIN profiles pf ON pf.id=t.profile_id WHERE t.id=$1`, [id]) : [];
+    if (!r.length || r[0].st !== "pending") { await query("DELETE FROM settings WHERE key=$1", [s.key]); continue; }
+    if (off.has(r[0].slug)) continue;
+    let note = ""; try { note = JSON.parse(s.value).note || ""; } catch {}
+    out.push({ entity, id, slug: r[0].slug, name: r[0].name, label: r[0].label, text: r[0].text, note });
+  }
+  return { regen: out };
+}
+
+/** The watcher's rewrite lands here. Only an item still waiting for approval can change. */
+async function regenApply(b) {
+  const m = REGEN[b.entity];
+  if (!m) throw new FleetError("bad entity");
+  const id = Number(b.id) || 0;
+  const text = String(b.text || "").trim();
+  if (text.length < 2 || text.length > 3000) throw new FleetError("text must be 2 to 3000 characters", 422);
+  if (text.includes("{{")) throw new FleetError("unfilled {{placeholder}}", 422);
+  const r = await query(`SELECT ${m[2]} AS st${b.entity === "draft" ? ", kind" : ""} FROM ${m[0]} WHERE id=$1`, [id]);
+  if (!r.length) throw new FleetError("not found", 404);
+  if (r[0].st !== "pending") throw new FleetError(`already ${r[0].st}`, 409);
+  if (b.entity === "draft" && r[0].kind === "invite" && text.length > 300) throw new FleetError("a connection note is 300 characters at most", 422);
+  if (b.entity === "post") await query("UPDATE posts SET body=$2, first_line=$3, humanizer_score=NULL WHERE id=$1", [id, text, text.split("\n")[0].slice(0, 200)]);
+  else if (b.entity === "draft") await query("UPDATE drafts SET body=$2, humanizer_score=NULL WHERE id=$1", [id, text]);
+  else if (b.entity === "engagement") await query("UPDATE engagements SET body=$2, humanizer_score=NULL WHERE id=$1", [id, text]);
+  else await query("UPDATE profile_versions SET after_text=$2 WHERE id=$1", [id, text]);
+  await query("DELETE FROM settings WHERE key=$1", [`regen:${b.entity}:${id}`]);
+  return { ok: true };
 }
 
 async function pendingConnections() {
@@ -1217,6 +1275,8 @@ const FLEET = {
   import_prospects: importProspects,
   claim,
   queue_draft: queueDraft,
+  regen_queue: regenQueue,
+  regen_apply: regenApply,
   due_followups: dueFollowups,
   record_reply: recordReply,
   queue_post: queuePost,
@@ -1348,6 +1408,7 @@ const UI = {
     return { ok: true, ...(await workspaceInfo()) };
   },
   // Power switch: off = the watcher skips this profile (no sign-in window, scan, score or sign-out check). Nothing is deleted.
+  regenerate: regenRequest,
   async set_profile_active(b) {
     const p = await getProfile(b.slug);
     await setSetting(`profile_off:${p.slug}`, b.active ? "0" : "1");

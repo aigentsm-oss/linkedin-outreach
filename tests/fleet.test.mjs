@@ -773,3 +773,27 @@ test("pause switch: a paused profile is skipped by every watcher queue, and come
   await reject(F("due_followups", { slug: "pz" }), /paused/);
   await F("profile_get", { slug: "pz" }); // reading the profile still works
 });
+
+test("regenerate: owner asks, watcher queue lists it, the new text replaces the pending one, approved items are left alone", async () => {
+  const { pendingQueue } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("rg", "RG", ["x"]);
+  await load(2);
+  const [p1] = (await F("claim", { slug: "rg", n: 1 })).claimed;
+  await F("queue_draft", { slug: "rg", prospect_id: p1.id, kind: "invite", body: "Saw your post on pricing. Would like to follow along.", humanizer_score: GOOD });
+  const item = (await pendingQueue()).find((x) => x.entity === "draft");
+  assert.equal(item.regen, false);
+  await U("regenerate", { entity: "draft", id: item.id, note: "shorter" });
+  assert.equal((await pendingQueue()).find((x) => x.entity === "draft").regen, true, "shows as rewriting");
+  const q = (await F("regen_queue")).regen;
+  assert.equal(q.length, 1);
+  assert.equal(q[0].note, "shorter");
+  await reject(F("regen_apply", { entity: "draft", id: item.id, text: "hello {{name}}" }), /placeholder/);
+  await reject(F("regen_apply", { entity: "draft", id: item.id, text: "x".repeat(301) }), /300/);
+  await F("regen_apply", { entity: "draft", id: item.id, text: "loved your pricing post. following along." });
+  const after = (await pendingQueue()).find((x) => x.entity === "draft");
+  assert.equal(after.body, "loved your pricing post. following along.");
+  assert.equal(after.regen, false);
+  assert.equal((await F("regen_queue")).regen.length, 0, "request cleared");
+  await U("approve", { entity: "draft", id: item.id });
+  await reject(U("regenerate", { entity: "draft", id: item.id }), /already approved/);
+});

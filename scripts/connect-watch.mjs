@@ -144,6 +144,41 @@ function runScan(s, env, base, kind = "scan") {
   });
 }
 
+/** Rewrites one item the owner asked to regenerate. Text only: no browser. The model defaults to Sonnet; set REGEN_MODEL to change it. */
+export function regenCommand(job, base, token) {
+  const kind = job.entity === "profile_version"
+    ? `a LinkedIn ${job.label} rewrite (headline: 220 characters at most; about: under 1,400 characters). Normal capitalisation.`
+    : job.entity === "post"
+      ? `a LinkedIn ${job.label} post, 900 to 1,300 characters unless it was shorter. Normal capitalisation, an occasional capital for emphasis is fine.`
+      : `a ${job.label === "invite" ? "connection note of 300 characters at most" : "LinkedIn message"} (${job.entity === "engagement" ? "a comment on someone else's post" : "to a prospect"}). Write it mostly in lowercase, with at most one or two capitalised words or sentences. Short, plain, one ask.`;
+  const file = `.fleet-work/regen-${job.entity}-${job.id}.json`;
+  const prompt = `Rewrite this text for the profile with slug "${job.slug}". It is ${kind}\n` +
+    `Read this person's approved voice with: python fleet/fleet.py context ${job.slug}. Keep every real fact in the old text, invent none, no em dashes, no hype words. Write a clearly different version, not a light edit.\n` +
+    (job.note ? `The owner asked for this change: ${job.note}\n` : "") +
+    `OLD TEXT:\n${job.text}\n\n` +
+    `Write JSON {"entity":"${job.entity}","id":${job.id},"text":"<the new text>"} to ${file}, then run: python fleet/fleet.py raw regen_apply --file ${file}\n` +
+    `If it replies with an error, fix the text and run it again. Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Then stop.`;
+  return { args: ["-p", prompt, "--model", process.env.REGEN_MODEL || "sonnet", "--allowedTools", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
+    env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
+}
+
+function runRegen(job, env, base) {
+  const { args, env: childEnv } = regenCommand(job, base, env.FLEET_TOKEN);
+  return new Promise((done) => {
+    const p = spawn("claude", args, { cwd: ROOT, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
+    p.on("error", () => done(false));
+    p.on("close", async (code) => {
+      // Success is what the dashboard says: the request is gone from the queue once the new text was saved.
+      let ok = false;
+      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "regen_queue" }) }); const j = await r.json(); ok = code === 0 && !(j.regen || []).some((x) => x.entity === job.entity && x.id === job.id); } catch {}
+      if (!ok) console.error(out.slice(-500));
+      done(ok);
+    });
+  });
+}
+
 async function main() {
   const env = loadEnv();
   const base = (env.FLEET_API_URL || "").replace(/\/$/, "");
@@ -218,6 +253,21 @@ async function main() {
       }
 
       // One job at a time. First the scan (voice + strategy card draft). After the owner approves a card, the profile score and rewrites.
+      if (!scanning) {
+        // The owner is waiting on a Regenerate click, so those go first. An older server may not know this action yet.
+        const { regen = [] } = await api("regen_queue").catch(() => ({}));
+        const rj = regen.find((j) => !(cooldown.get(`regen:${j.entity}:${j.id}`) > Date.now()));
+        if (rj) {
+          const key = `regen:${rj.entity}:${rj.id}`;
+          scanning = key;
+          console.log(`Rewriting ${rj.entity} ${rj.id} for ${rj.name} ...`);
+          runRegen(rj, env, base).then((ok) => {
+            console.log(ok ? `New version saved for ${rj.name}.` : `Rewrite did not finish for ${rj.name}; will retry in 2 minutes.`);
+            if (!ok) cooldown.set(key, Date.now() + 2 * 60_000);
+            scanning = "";
+          });
+        }
+      }
       if (!scanning) {
         const { scan } = await api("scan_queue");
         const { score = [] } = await api("score_queue").catch(() => ({})); // an older server may not know this yet

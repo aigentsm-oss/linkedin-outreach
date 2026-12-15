@@ -81,6 +81,12 @@ Roles are decided by **data, never by a person's name**. Read the sender entries
    offer the user named) with no invented results, apply them, and score. Missing
    proof lowers the score and is listed as a to-do; it is not a reason to stop.
    Outreach stays locked until the score is at least `outreach_unlock`.
+8. **Message style: mostly lowercase (owner's rule, every profile).** Connection
+   notes, first messages, follow-ups and comments are written in lowercase, with
+   one or two capitalised words or sentences at most. This overrides "match the
+   writer's casing" in `li-dm`. Posts keep normal capitalisation, with an
+   occasional capital for emphasis. Spelling stays correct: never add deliberate
+   misspellings. The owner writes every reply to a prospect; the machine never does.
 
 ## Step 0: check the connection
 

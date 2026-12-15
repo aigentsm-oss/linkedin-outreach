@@ -1,12 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { describeItem } from "../../lib/labels";
 import { useAct } from "./act";
 import { Pill, fmtTime } from "./bits";
 
 export type QItem = {
   entity: string; id: number; slug: string; label: string; body: string; score?: number | null;
-  who?: string; company?: string; url?: string; first_comment?: string | null; slot_at?: string | null;
+  who?: string; company?: string; url?: string; first_comment?: string | null; slot_at?: string | null; regen?: boolean;
 };
 
 function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve" | "send" }) {
@@ -41,6 +41,7 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
           {item.url && <a className="btn" href={item.url} target="_blank" rel="noreferrer noopener">Open their profile</a>}
           {mode === "approve" ? (
             <>
+              <button className="btn" disabled={busy || !!item.regen} title="The watcher writes a new version and it replaces this text" onClick={() => { const note = window.prompt("Anything to change? For example: shorter, warmer, mention the Pune event. You can leave this empty."); if (note !== null) run("regenerate", { ...key, note }); }}>{item.regen ? "Rewriting…" : "Regenerate"}</button>
               <button className="btn danger" disabled={busy} onClick={() => { const reason = window.prompt("Why not? (you can leave this empty)"); if (reason !== null) run("reject", { ...key, reason }); }}>Do not use</button>
               <button className="btn primary" disabled={busy || blank} onClick={() => run("approve", key)}>Approve</button>
             </>
@@ -60,9 +61,11 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
 
 export default function ApprovalList({ pending, ready, names }: { pending: QItem[]; ready: QItem[]; names: Record<string, string> }) {
   const [view, setView] = useState<"pending" | "ready">("pending");
-  const { run, err, busy } = useAct();
+  const { run, err, busy, router } = useAct();
   const items = view === "pending" ? pending : ready;
   const okItems = pending.filter((i) => !i.body.includes("{{"));
+  const asking = pending.some((i) => i.regen);
+  useEffect(() => { if (!asking) return; const t = setInterval(() => router.refresh(), 6000); return () => clearInterval(t); }, [asking, router]);
   return (
     <>
       <div className="card" style={{ marginBottom: 14 }}>
