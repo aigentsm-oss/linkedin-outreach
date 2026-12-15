@@ -80,7 +80,6 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
             </div>
           ) : null}
           {url && hint ? <div className="sub">{hint}</div> : null}
-          {a.note ? <div className="sub">{a.note}</div> : null}
         </div>
         <Pill tone={s.tone}>{s.text}</Pill>
         {(a.status === "pending" || a.status === "needs_signin") ? (
@@ -98,9 +97,10 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
           <button className="btn" disabled={busy} onClick={disconnect}>Disconnect</button>
         )}
       </div>
+      {a.note ? <div className="sub" style={{ marginTop: 0 }}>{a.note}</div> : null}
       {(a.status === "pending" || a.status === "needs_signin") && provider === "linkedin" && (
         <div className="sub" style={{ marginTop: 0 }}>
-          With <b>node scripts/connect-watch.mjs http://127.0.0.1:3000</b> running (use your dashboard&apos;s address), this person&apos;s own Chrome window opens by itself. Sign in there and this turns Connected on its own. No watcher? Open the <b>Sign-in link</b> in a separate Chrome profile, sign in, then click <b>Mark connected</b>.
+          A Chrome window for this person opens on its own. Sign in to LinkedIn there and this turns to Connected by itself. If no window opens, use <b>Sign-in link</b> in a separate Chrome profile, sign in, then click <b>Mark connected</b>.
         </div>
       )}
       {editing && (
@@ -124,15 +124,15 @@ function Row({ slug, provider, a, url, hint }: { slug: string; provider: "linked
   );
 }
 
-export default function ConnectCards({ senders }: { senders: any[] }) {
+export default function ConnectCards({ senders, single }: { senders: any[]; single?: boolean }) {
   if (senders.length === 0) return <div className="card empty">No profiles yet. Add a profile first.</div>;
   return (
-    <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(360px,1fr))" }}>
+    <div className="grid" style={{ gridTemplateColumns: single ? "1fr" : "repeat(auto-fill,minmax(360px,1fr))" }}>
       {senders.map((s) => {
         const unlocked = s.score != null && s.score >= s.outreach_unlock;
         return (
           <div className="card" key={s.slug} style={s.active === false ? { opacity: 0.6 } : undefined}>
-            <div className="listrow" style={{ paddingTop: 0 }}>
+            {single ? <div className="cardtitle">LinkedIn and BNI logins</div> : <div className="listrow" style={{ paddingTop: 0 }}>
               <Avatar name={s.name} />
               <div className="grow">
                 <div className="name">{s.name}{s.active === false ? <> <Pill tone="amber">Paused</Pill></> : null}</div>
@@ -141,7 +141,7 @@ export default function ConnectCards({ senders }: { senders: any[] }) {
               </div>
               <ActiveSwitch slug={s.slug} name={s.name} active={s.active !== false} />
               <Link href={`/profiles/${s.slug}`} className="btn">Voice &amp; plan</Link>
-            </div>
+            </div>}
             <Row slug={s.slug} provider="linkedin" a={s.linkedin} url={s.linkedin_url} />
             <Row slug={s.slug} provider="bni" a={s.bni} url={s.bni_url} hint={s.bni_member ? (s.chapter ? `BNI member, chapter ${s.chapter}` : "BNI member") : "Not a BNI member yet"} />
           </div>

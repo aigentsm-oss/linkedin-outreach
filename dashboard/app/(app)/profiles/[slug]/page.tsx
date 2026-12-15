@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSession } from "../../../../lib/guard";
-import { profileDetail, getCard, ownerProfiles, FleetError } from "../../../../lib/fleet.mjs";
+import { profileDetail, getCard, ownerProfiles, accountsOverview, FleetError } from "../../../../lib/fleet.mjs";
 import ProfileSettings from "../../../components/ProfileSettings";
+import ConnectCards from "../../../components/ConnectCards";
 import { scoreAdvice } from "../../../../lib/advice.mjs";
 import { POST_STATUS, SCORE_PARTS } from "../../../../lib/labels";
 import { Avatar, Metric, Pill, SectionHead } from "../../../components/bits";
@@ -13,8 +14,8 @@ export const dynamic = "force-dynamic";
 
 export default async function ProfileDetail({ params }: { params: { slug: string } }) {
   requireSession();
-  let d: any, card: any, mine: any;
-  try { [d, card, mine] = await Promise.all([profileDetail(params.slug), getCard(params.slug), ownerProfiles().then((r: any[]) => r.find((x) => x.slug === params.slug))]); }
+  let d: any, card: any, mine: any, acct: any;
+  try { [d, card, mine, acct] = await Promise.all([profileDetail(params.slug), getCard(params.slug), ownerProfiles().then((r: any[]) => r.find((x) => x.slug === params.slug)), accountsOverview().then((r: any[]) => r.find((x) => x.slug === params.slug))]); }
   catch (e) { if (e instanceof FleetError && e.code === 404) notFound(); throw e; }
   const p = d.profile;
   const latest = d.audits.length ? d.audits[d.audits.length - 1] : null;
@@ -65,6 +66,8 @@ export default async function ProfileDetail({ params }: { params: { slug: string
       </div>
 
       {mine ? <ProfileSettings p={mine} /> : null}
+
+      {acct ? <div style={{ marginTop: 15 }}><ConnectCards senders={[acct]} single /></div> : null}
 
       <PlanEditor card={card} />
 
