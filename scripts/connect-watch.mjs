@@ -113,9 +113,10 @@ export function scanCommand(slug, base, token, port) {
     : { command: "npx", args: ["@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] } } });
   const prompt = `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
     `The account is already connected and its Chrome window is open: use the mcp__browser__ tools, skip step 1 and step 8. ` +
-    `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop.`;
+    `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop. ` +
+    `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`;
   return { args: ["-p", prompt, "--model", process.env.SCAN_MODEL || "haiku", "--mcp-config", mcp, "--strict-mcp-config",
-    "--allowedTools", "mcp__browser", "Read", "Write", "Bash(python fleet/fleet.py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
+    "--allowedTools", "mcp__browser", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
 
@@ -128,10 +129,11 @@ function runScan(s, env, base, _chrome) {
     p.on("error", () => done(false));
     p.on("close", async (code) => {
       // Success is what the dashboard says, not what the agent says: a draft card must exist now.
-      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "scan_queue" }) }); const j = await r.json(); done(code === 0 && !(j.scan || []).some((x) => x.slug === s.slug)); }
-      catch { done(false); }
+      let ok = false;
+      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: "scan_queue" }) }); const j = await r.json(); ok = code === 0 && !(j.scan || []).some((x) => x.slug === s.slug); } catch {}
+      if (!ok) console.error(out.slice(-700)); // the agent's last words: why a scan did not finish
+      done(ok);
       if (/not logged in/i.test(out)) console.error("The scan agent (Claude Code) is not signed in. In this terminal run:  claude  then type  /login  and finish in the browser. The scan retries by itself.");
-      else if (code !== 0) console.error(out.slice(-600));
     });
   });
 }
