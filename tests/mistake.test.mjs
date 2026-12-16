@@ -102,3 +102,11 @@ test("names stay whole: listed names, and the word after Hi/Hello/Dear, are neve
     for (const name of ["Harshit,", "Pawan", "Nair"]) assert.ok(out.includes(name), `${name} changed in: ${out}`);
   }
 });
+
+test("short everyday words such as name, will, this are never changed", () => {
+  const t = "Under several different name they use name these days, and this will work when you want it.";
+  for (let seed = 0; seed < 80; seed++) {
+    const out = mistake(t, { frequency: "high", seed }).modified.split(" ");
+    for (const [i, w] of t.split(" ").entries()) if (w.replace(/\W/g, "").length < 6) assert.equal(out[i], w, `short word changed: ${w} -> ${out[i]}`);
+  }
+});

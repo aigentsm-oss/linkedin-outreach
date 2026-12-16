@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 export const FREQ = { low: 0.08, medium: 0.2, high: 0.4 };
 // "One mistake every N words": a fixed ladder, no in-between values. One error is placed at a random spot inside each window of N words.
 export const EVERY = [20, 30, 40, 50, 60, 70];
+// Short everyday words (name, will, this) turn into a different word or an unreadable one when one letter moves, so only longer words are touched.
+const MIN = { transposition: 6, omission: 7, duplication: 6, substitution: 7 };
 export const TYPES = ["transposition", "omission", "duplication", "substitution"];
 
 // Neighbouring keys on a QWERTY keyboard, for substitution.
@@ -27,10 +29,10 @@ function swapOne(word, type, r) {
   const L = word.length, lo = 1; // never touch the first letter: readers still recognise the word
   const pos = (max) => lo + Math.floor(r() * (max - lo));
   for (let tries = 0; tries < 8; tries++) {
-    if (type === "transposition" && L >= 4) { const i = pos(L - 1); if (word[i].toLowerCase() !== word[i + 1].toLowerCase()) return word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2); }
-    if (type === "omission" && L >= 5) { const i = pos(L); return word.slice(0, i) + word.slice(i + 1); }
-    if (type === "duplication" && L >= 4) { const i = pos(L); return word.slice(0, i + 1) + word[i] + word.slice(i + 1); }
-    if (type === "substitution" && L >= 4) {
+    if (type === "transposition" && L >= MIN.transposition) { const i = pos(L - 1); if (word[i].toLowerCase() !== word[i + 1].toLowerCase()) return word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2); }
+    if (type === "omission" && L >= MIN.omission) { const i = pos(L); return word.slice(0, i) + word.slice(i + 1); }
+    if (type === "duplication" && L >= MIN.duplication) { const i = pos(L); return word.slice(0, i + 1) + word[i] + word.slice(i + 1); }
+    if (type === "substitution" && L >= MIN.substitution) {
       const i = pos(L), ch = word[i], near = NEAR[ch.toLowerCase()];
       if (near) { const n = near[Math.floor(r() * near.length)]; return word.slice(0, i) + (ch === ch.toUpperCase() ? n.toUpperCase() : n) + word.slice(i + 1); }
     }
