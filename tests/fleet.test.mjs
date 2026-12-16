@@ -917,3 +917,20 @@ test("daily share is random between the two numbers, fixed for the day; the pool
   assert.equal(q2[0].bni, true, "the BNI reader does the refill");
   assert.equal(q2[0].want, 100);
 });
+
+test("meeting spotting: a link or a request to meet in a prospect's message becomes a notification for that profile", async () => {
+  const { meetingSignal, notifications } = await import("../dashboard/lib/fleet.mjs");
+  assert.deepEqual(meetingSignal("Sure, here you go https://meet.google.com/abc-defg-hij see you"), { kind: "link", link: "https://meet.google.com/abc-defg-hij" });
+  assert.equal(meetingSignal("book me on https://calendly.com/ana/30min").kind, "link");
+  assert.equal(meetingSignal("https://zoom.us/j/12345").kind, "link");
+  assert.equal(meetingSignal("Let's have a quick call tomorrow?").kind, "ask");
+  assert.equal(meetingSignal("can we schedule a meeting next week").kind, "ask");
+  assert.equal(meetingSignal("Thanks for the connection, great post on pricing."), null);
+  assert.equal(meetingSignal("meet.google.com is blocked at work"), null, "a bare mention is not a link");
+
+  await mkProfile("mt", "MT", ["x"]); await load(2);
+  const [p1] = (await F("claim", { slug: "mt", n: 1 })).claimed;
+  await F("record_reply", { prospect_id: p1.id, inbound: "Happy to chat, here is my link https://calendly.com/ana/30min" });
+  const n = (await notifications(50)).find((x) => x.kind === "meeting_proposed");
+  assert.ok(n && /meeting link/.test(n.text) && n.text.includes("calendly.com/ana/30min"));
+});

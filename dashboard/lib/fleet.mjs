@@ -314,6 +314,17 @@ async function stopProspect(prospect_id, status, why) {
   await query("UPDATE drafts SET approval='rejected', reject_reason=$2 WHERE prospect_id=$1 AND sent_at IS NULL AND approval<>'rejected'", [prospect_id, why]);
 }
 
+const MEET_LINK = /https?:\/\/(?:[\w-]+\.)?(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|calendly\.com|cal\.com|whereby\.com|webex\.com|savvycal\.com|tidycal\.com)\/[^\s)>"']+/i;
+const MEET_ASK = [/\b(let'?s|can we|shall we|would you like to|do you want to|want to|happy to|free for|available for)\b.{0,40}\b(call|meet|meeting|chat|catch up|zoom|coffee|demo)\b/i, /\b(schedule|book|set up|arrange)\b.{0,30}\b(call|meeting|slot|time|demo)\b/i];
+
+/** Does a prospect's message carry a meeting link, or ask to meet? Pure. Returns null, or {kind: "link"|"ask", link}. */
+export function meetingSignal(text) {
+  const t = String(text || "");
+  const link = (t.match(MEET_LINK) || [])[0];
+  if (link) return { kind: "link", link };
+  return MEET_ASK.some((re) => re.test(t)) ? { kind: "ask", link: "" } : null;
+}
+
 async function recordReply(b) {
   let id = Number(b.prospect_id) || 0;
   if (!id && b.url) {
@@ -326,6 +337,8 @@ async function recordReply(b) {
   await log(pr[0].owner_profile_id, "reply", { prospect_id: id, note: b.note || "" });
   // Open a reply for the OWNER to answer. The AI never writes it.
   const inbound = String(b.inbound || b.note || "").slice(0, 2000);
+  const meet = meetingSignal(inbound);
+  if (meet && pr[0].owner_profile_id) await log(pr[0].owner_profile_id, "meeting_proposed", { prospect_id: id, kind: meet.kind, link: meet.link });
   if (pr[0].owner_profile_id) {
     const open = await query("SELECT id, status FROM replies WHERE prospect_id=$1 AND status IN ('awaiting_human','ready') ORDER BY id DESC LIMIT 1", [id]);
     if (!open.length) await query("INSERT INTO replies (prospect_id, profile_id, inbound_text) VALUES ($1,$2,$3)", [id, pr[0].owner_profile_id, inbound]);
@@ -1176,7 +1189,7 @@ export async function replyRows(prospectId) {
 
 // ---------- notifications: one list of what needs the owner ----------
 
-const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed", "images_low"]);
+const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed", "images_low", "meeting_proposed"]);
 
 export async function notifications(limit = 50) {
   const out = [];
@@ -1200,6 +1213,11 @@ export async function notifications(limit = 50) {
     `SELECT e.at, COALESCE(p.name,'') AS sender, e.detail->>'note' AS note FROM events e LEFT JOIN profiles p ON p.id=e.profile_id
       WHERE e.kind='outreach_blocked' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
   for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
+  const meets = await query(
+    `SELECT e.at, e.detail, pr.id AS prospect_id, pr.name, p.name AS sender FROM events e JOIN profiles p ON p.id=e.profile_id JOIN prospects pr ON pr.id=(e.detail->>'prospect_id')::int
+      WHERE e.kind='meeting_proposed' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
+  for (const m of meets)
+    out.push({ kind: "meeting_proposed", at: m.at, href: `/inbox?lead=${m.prospect_id}`, text: m.detail.kind === "link" ? `${m.name || "A prospect"} sent ${m.sender} a meeting link: ${m.detail.link}` : `${m.name || "A prospect"} wants to meet ${m.sender}. Reply with a time.` });
   const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
   for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
   // Picture bank: low or empty for a profile that posts, and pictures the machine made because none fitted.

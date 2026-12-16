@@ -6,7 +6,7 @@ import Shell, { type Note, type SideProfile } from "../components/Shell";
 
 export const dynamic = "force-dynamic";
 
-const URGENT = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft"]);
+const URGENT = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "meeting_proposed"]);
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   requireSession();
