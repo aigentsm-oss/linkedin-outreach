@@ -814,7 +814,7 @@ test("image bank: each profile has its own pictures; a picture is used once; nob
 
   const pick = await F("image_pick", { slug: "ia" });
   assert.equal(pick.image.id, a1.id);
-  assert.equal(pick.left, 1);
+  assert.equal(pick.left, 2); // free pictures in this profile's bank, counting the one just picked
   assert.equal(Buffer.from(pick.image.data, "base64").toString(), "fake-png-1");
 
   await F("queue_post", { slug: "ia", theme: "x", post_type: "proof", body: "A real post about something that happened this week at the studio, with a number: 12.", humanizer_score: GOOD });
@@ -829,4 +829,45 @@ test("image bank: each profile has its own pictures; a picture is used once; nob
   assert.equal((await F("image_pick", { slug: "ib" })).image.name, "same.png");
   await U("delete_profile", { slug: "ia", confirm: "ia" });
   assert.equal((await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id IN (SELECT id FROM profiles WHERE slug='ia')"))[0].n, 0);
+});
+
+test("scheduler, picture matching, made pictures, notifications, score again", async () => {
+  const { notifications } = await import("../dashboard/lib/fleet.mjs");
+  await F("profile_upsert", { slug: "sc", name: "SC", themes: ["x", "y", "z"] });
+  await F("account_status", { slug: "sc", provider: "linkedin", status: "connected" });
+  await F("card_save", { slug: "sc", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", network: ["Law"], wants: ["Clients"], gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
+  await U("card_approve", { slug: "sc" });
+  const wants = async () => (await F("post_queue")).post.find((s) => s.slug === "sc");
+  assert.equal(await wants(), undefined, "no score yet: no posts");
+  await F("audit_record", { slug: "sc", score: 80, breakdown: {} });
+  assert.equal((await wants()).need, 2, "weekly target 4 is capped at 2 a week");
+  const body = (n) => `Post number ${n}: a client asked why quotes take a week, and the honest answer cost us a deal worth ${n}0k.`;
+  await F("queue_post", { slug: "sc", theme: "x", post_type: "proof", body: body(1), humanizer_score: GOOD });
+  assert.equal((await wants()).need, 1);
+  await F("queue_post", { slug: "sc", theme: "y", post_type: "opinion", body: "A different view entirely: discounts teach buyers to wait, and we stopped giving them in March.", humanizer_score: GOOD });
+  assert.equal(await wants(), undefined, "two this week: done");
+
+  const png = (n) => Buffer.from(`pic-${n}`).toString("base64");
+  const i1 = await U("image_upload", { slug: "sc", name: "team.png", mime: "image/png", data: png(1) });
+  assert.deepEqual((await F("image_study_queue")).study.find((s) => s.slug === "sc").ids, [i1.id]);
+  assert.equal(Buffer.from((await F("image_get", { slug: "sc", id: i1.id })).data, "base64").toString(), "pic-1");
+  await F("image_note", { slug: "sc", id: i1.id, note: "Team at a client site, warm, suits a story post." });
+  assert.equal((await F("image_study_queue")).study.find((s) => s.slug === "sc"), undefined, "described: not studied again");
+  assert.equal((await F("image_bank", { slug: "sc" })).free[0].note.startsWith("Team at"), true);
+  const [post1, post2] = (await query("SELECT id FROM posts ORDER BY id")).map((r) => r.id);
+  await F("image_assign", { slug: "sc", post_id: post1, image_id: i1.id });
+  await reject(F("image_assign", { slug: "sc", post_id: post2, image_id: i1.id }), /already taken/);
+  assert.equal((await F("image_pick", { slug: "sc", post_id: post1 })).image.id, i1.id, "the reserved one comes back for its post");
+  assert.equal((await F("image_pick", { slug: "sc", post_id: post2 })).image, null, "not for another post");
+
+  await F("image_add_generated", { slug: "sc", post_id: post2, name: "made.png", data: png(9) });
+  assert.equal((await F("image_pick", { slug: "sc", post_id: post2 })).image.name, "made.png");
+  const n = await notifications(50);
+  assert.ok(n.some((x) => x.kind === "image_generated"), "owner is told a picture was made");
+  assert.ok(n.some((x) => x.kind === "images_low"), "bank is low");
+
+  await U("rescore", { slug: "sc" });
+  assert.ok((await F("score_queue")).score.some((s) => s.slug === "sc"), "check again: scored once more");
+  await F("audit_record", { slug: "sc", score: 85, breakdown: {} });
+  assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sc"), "done: not queued again");
 });

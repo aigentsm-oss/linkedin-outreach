@@ -58,9 +58,13 @@ Passwords are never typed or stored.
    comments (their words), and the industries and job titles visible in their own
    connections list (counts by industry, not names).
 
-5. **Write the voice card** (`voice`): 150 to 400 words. How they sound (sentence
+5. **Write the voice card** (`voice`): 150 to 450 words. How they sound (sentence
    length, openers, words they use and avoid), proof they can honestly use (facts
-   seen on the page only), and what they never say. Built from their own posts when
+   seen on the page only), and what they never say. Add a short **Tone and emotion**
+   part: the feeling their own posts and replies carry (for example proud, warm,
+   blunt, curious, dry humour), how that shifts between a win, a problem and a
+   thank-you, and how much energy they use. Later posts and messages must carry the
+   same feeling. Base it only on their real words; if they have no posts, say it is inferred. Built from their own posts when
    they have them. If they have none, mark the first line `STATUS: THIN`. No em
    dashes. Run it through `li-human`.
 

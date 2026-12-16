@@ -41,6 +41,13 @@ export default function ProfileSettings({ p }: { p: P }) {
       </div>
       <div className="listrow" style={{ marginTop: 10 }}>
         <div className="grow">
+          <div className="name">Profile strength<Tip text="The watcher opens this profile's own LinkedIn window and scores all 12 parts again: headline, About, featured, banner, photo, role, experience, skills, recommendations, activity, contact. Needs the watcher running and the voice card approved." /></div>
+          <div className="sub">Score again if the profile changed or the first score missed parts.</div>
+        </div>
+        <button className="btn" disabled={busy} onClick={() => run("rescore", { slug: p.slug })}>Check again</button>
+      </div>
+      <div className="listrow" style={{ marginTop: 10 }}>
+        <div className="grow">
           <div className="name">Read BNI Connect<Tip text="Off by default. When on, the machine reads this profile's own BNI connections and runs a few member searches a day, within the caps in Settings. BNI's terms limit automated reading of its member directory, so this is your decision and your account's risk." /></div>
           <div className="sub">{p.bni_read ? "On: reads BNI within the daily caps." : "Off."}</div>
         </div>

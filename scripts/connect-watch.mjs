@@ -3,10 +3,10 @@
 // once the window shows a signed-in page. No password is typed, read or stored here.
 // Usage: node scripts/connect-watch.mjs http://127.0.0.1:3000   (the address your dashboard runs at; leave it running, Ctrl+C to stop)
 //        node scripts/connect-watch.mjs                         (uses FLEET_API_URL from .env.fleet)
-import { existsSync, readFileSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const FRESH = process.argv.includes("--fresh"); // put it after the address: node scripts/connect-watch.mjs <address> --fresh
@@ -114,7 +114,8 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
   const prompt = kind === "score"
     ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
       `Its voice card is already approved: read it with python fleet/fleet.py context ${slug}. The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
-      `Score with li-profile, write the headline and About rewrites in that voice, record them with fleet.py raw audit_record, then stop. ` +
+      `Score with li-profile, and score ALL 12 parts: before you score, open and look at the top card (take a screenshot for the banner and photo), Featured, Experience, Skills, Recommendations and recent Activity. ` +
+      `A part that is empty on the profile scores 0 with a note; never leave a part out of the breakdown. Then write the headline and About rewrites in that voice, record them with fleet.py raw audit_record, then stop. ` +
       `Do NOT apply anything to LinkedIn: the owner approves the rewrites on the Approvals page first. ` +
       `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
     : `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
@@ -177,6 +178,80 @@ function runRegen(job, env, base) {
       done(ok);
     });
   });
+}
+
+const TOOLS = ["Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"];
+
+/** Runs a headless Claude job with no browser. Success is decided by check(), which asks the dashboard. */
+function runAgent(prompt, model, env, base, check) {
+  return new Promise((done) => {
+    const p = spawn("claude", ["-p", prompt, "--model", model, "--allowedTools", ...TOOLS], { cwd: ROOT, env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: env.FLEET_TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
+    p.on("error", () => done(false));
+    p.on("close", async (code) => {
+      let ok = false;
+      try { ok = code === 0 && (await check()); } catch {}
+      if (!ok) console.error(out.slice(-500));
+      done(ok);
+    });
+  });
+}
+
+const PLAIN = `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`;
+
+/** The agent looks at this profile's new pictures and writes a short note for each: what it shows, the mood, which kind of post it suits. */
+export function studyPrompt(slug, files) {
+  return `Look at these pictures from the picture bank of the profile with slug "${slug}", one at a time, with the Read tool:\n${files.map((f) => `- ${f.path} (picture id ${f.id})`).join("\n")}\n` +
+    `For each one write 1 or 2 plain sentences: what is in it, the mood, and which kind of post it suits (proof, story, teach, opinion, offer). Do not invent names or facts that are not visible.\n` +
+    `Save each note by writing {"slug":"${slug}","id":<picture id>,"note":"<your note>"} to .fleet-work/${slug}/bank/<picture id>.json and running: python fleet/fleet.py raw image_note --file .fleet-work/${slug}/bank/<picture id>.json\n` + PLAIN;
+}
+
+/** The weekly posts for one profile: drafts only (the owner approves), each matched to a picture from that profile's own bank, or a made one. */
+export function postPrompt(slug, need) {
+  return `Read skills/li-fleet-posts/SKILL.md, steps 1 to 8 only, and draft ${need} post${need === 1 ? "" : "s"} for the profile with slug "${slug}" for this week. Skip step 10 (publishing) completely. ` +
+    `Nobody is here to answer questions: do not ask the user anything. Use the snapshot and the approved voice card, including its tone and emotion, so the post carries the same feeling as this person's own posts. ` +
+    `Spread the slots over Tuesday to Thursday, 7:30 to 9:30 in the profile's timezone, and pass slot_at when you queue each post.\n` +
+    `Picture for each post, after it is queued: run  echo {"slug":"${slug}"} | python fleet/fleet.py raw image_bank --file -  and pick a free picture whose note fits that post. ` +
+    `Reserve it with  echo {"slug":"${slug}","post_id":<post id>,"image_id":<picture id>} | python fleet/fleet.py raw image_assign --file -  . ` +
+    `If no picture fits, or the bank is empty, write a simple HTML page of exactly 1200 by 627 pixels to .fleet-work/${slug}/make/<post id>.html: large readable text with the post's first line, plain colours, nothing else. The watcher turns it into a picture and tells the owner.\n` + PLAIN;
+}
+
+const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
+
+async function runStudy(x, env, base, api) {
+  const dir = join(ROOT, ".fleet-work", x.slug, "bank");
+  mkdirSync(dir, { recursive: true });
+  const files = [];
+  for (const id of x.ids) {
+    const im = await api("image_get", { slug: x.slug, id });
+    const ext = Object.keys(MIME).find((k) => MIME[k] === im.mime) || "png";
+    const path = `.fleet-work/${x.slug}/bank/${id}.${ext}`;
+    writeFileSync(join(ROOT, path), Buffer.from(im.data, "base64"));
+    files.push({ id, path });
+  }
+  return runAgent(studyPrompt(x.slug, files), process.env.STUDY_MODEL || "haiku", env, base, async () => !(((await api("image_study_queue")).study.find((s) => s.slug === x.slug) || { ids: [] }).ids.some((i) => x.ids.includes(i))));
+}
+
+/** Turns the HTML cards the agent wrote into pictures (headless Chrome) and puts them in that profile's bank, reserved for the post. */
+async function renderMade(slug, api, chrome) {
+  const dir = join(ROOT, ".fleet-work", slug, "make");
+  if (!existsSync(dir)) return;
+  for (const f of readdirSync(dir).filter((n) => /^\d+\.html$/.test(n))) {
+    const postId = Number(f.slice(0, -5)), png = join(dir, `${postId}.png`);
+    await new Promise((d) => spawn(chrome, ["--headless=new", "--disable-gpu", `--user-data-dir=${join(ROOT, ".fleet-work", "render-tmp")}`, "--window-size=1200,627", "--hide-scrollbars", `--screenshot=${png}`, pathToFileURL(join(dir, f)).href], { stdio: "ignore" }).on("close", d).on("error", d));
+    if (existsSync(png)) {
+      await api("image_add_generated", { slug, post_id: postId, name: `made-for-post-${postId}.png`, data: readFileSync(png).toString("base64") }).catch((e) => console.error("Could not save the made picture:", e.message));
+      rmSync(png, { force: true });
+    }
+    rmSync(join(dir, f), { force: true });
+  }
+}
+
+async function runPost(x, env, base, api, chrome) {
+  const ok = await runAgent(postPrompt(x.slug, x.need), process.env.POST_MODEL || "sonnet", env, base, async () => !(await api("post_queue")).post.some((s) => s.slug === x.slug));
+  await renderMade(x.slug, api, chrome);
+  return ok;
 }
 
 async function main() {
@@ -271,17 +346,25 @@ async function main() {
       if (!scanning) {
         const { scan } = await api("scan_queue");
         const { score = [] } = await api("score_queue").catch(() => ({})); // an older server may not know this yet
-        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" }))];
+        const { study = [] } = await api("image_study_queue").catch(() => ({}));
+        const { post = [] } = await api("post_queue").catch(() => ({}));
+        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
         const job = jobs.find((j) => !(cooldown.get(j.kind + ":" + j.x.slug) > Date.now()));
         if (job) {
           const { x, kind } = job, key = kind + ":" + x.slug;
           scanning = key;
-          console.log(kind === "scan" ? `Scanning ${x.name} ...` : `Scoring ${x.name} (approved voice card) ...`);
-          runScan(x, env, base, kind).then((ok) => {
-            console.log(ok ? (kind === "scan" ? `Scan finished for ${x.name}. The draft card is on the dashboard.` : `Score saved for ${x.name}. Rewrites wait on the Approvals page.`) : `${kind === "scan" ? "Scan" : "Score"} did not finish for ${x.name}; will retry in 10 minutes.`);
+          const say = {
+            scan: [`Scanning ${x.name} ...`, `Scan finished for ${x.name}. The draft card is on the dashboard.`],
+            score: [`Scoring ${x.name} (approved voice card) ...`, `Score saved for ${x.name}. Rewrites wait on the Approvals page.`],
+            study: [`Looking at ${x.name}'s new pictures ...`, `Pictures described for ${x.name}.`],
+            post: [`Drafting this week's post${x.need === 1 ? "" : "s"} for ${x.name} ...`, `Posts drafted for ${x.name}. They wait on the Approvals page.`],
+          }[kind];
+          console.log(say[0]);
+          (kind === "study" ? runStudy(x, env, base, api) : kind === "post" ? runPost(x, env, base, api, chrome) : runScan(x, env, base, kind)).then((ok) => {
+            console.log(ok ? say[1] : `${kind} did not finish for ${x.name}; will retry in 10 minutes.`);
             if (!ok) cooldown.set(key, Date.now() + 10 * 60_000);
             scanning = "";
-          });
+          }).catch((e) => { console.error(e.message); cooldown.set(key, Date.now() + 10 * 60_000); scanning = ""; });
         }
       }
     } catch (e) { console.error("Watch error:", e.message); }

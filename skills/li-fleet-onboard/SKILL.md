@@ -206,7 +206,10 @@ the user has not confirmed.
 
 **C. Score and rewrite.**
 1. Run the core `li-profile` skill: score out of 100 against
-   `skills/li-profile/rubric.json`. Score only what was seen; say what was not.
+   `skills/li-profile/rubric.json`. Score **all 12 parts**: open the top card (screenshot
+   the banner and photo), Featured, Experience, Skills, Recommendations and Activity first.
+   A part that is empty on the page scores 0 and says so. Never leave a part out of the
+   breakdown: a missing part counts as 0 and drags a good profile down unfairly.
 2. Rewrite the **headline** and **About** only, fix-first. Use facts from the page
    (projects, tools, real numbers). Never invent a number or claim. If a needed
    number is unknown, drop the line; never leave a `{{placeholder}}`.

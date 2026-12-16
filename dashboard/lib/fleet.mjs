@@ -133,6 +133,7 @@ async function auditRecord(b) {
   if (!Number.isFinite(score) || score < 0 || score > 100) throw new FleetError("score must be 0-100");
   await query("INSERT INTO profile_audits (profile_id, score, breakdown) VALUES ($1,$2,$3::jsonb)", [p.id, score, JSON.stringify(b.breakdown || {})]);
   await query("UPDATE profiles SET score=$2 WHERE id=$1", [p.id, score]);
+  await query("DELETE FROM settings WHERE key=$1", [`score_redo:${p.slug}`]); // a "check again" request is done
   let queued = 0;
   for (const v of b.versions || []) {
     if (!v.section || !v.after) continue;
@@ -654,7 +655,8 @@ async function scanQueue() {
 async function scoreQueue() {
   const rows = await query(
     `SELECT p.slug, p.name, p.linkedin_url FROM profiles p
-      WHERE p.card_status='approved' AND p.score IS NULL
+      WHERE p.card_status='approved'
+        AND (p.score IS NULL OR EXISTS (SELECT 1 FROM settings s WHERE s.key='score_redo:' || p.slug AND s.value='1'))
         AND EXISTS (SELECT 1 FROM connected_accounts a WHERE a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected')
       ORDER BY p.id`
   );
@@ -836,13 +838,87 @@ export async function imageData(id) {
   return r.length ? r[0] : null;
 }
 
-/** Oldest unused picture of this profile only, as base64 for the worker. null = the bank is empty: the owner must be told. */
+/** The picture for a post, from this profile's bank only: the one reserved for that post, else the oldest free one. null = none: the owner must be told. */
 async function imagePick(b) {
   const p = await getProfile(b.slug);
-  const r = await query("SELECT id, name, mime, data FROM profile_images WHERE profile_id=$1 AND used_at IS NULL ORDER BY id LIMIT 1", [p.id]);
-  const left = (await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id=$1 AND used_at IS NULL", [p.id]))[0].n;
+  const post = Number(b.post_id) || null;
+  const r = await query("SELECT id, name, mime, data FROM profile_images WHERE profile_id=$1 AND used_at IS NULL AND (used_post_id IS NULL OR used_post_id=$2) ORDER BY (used_post_id IS NOT NULL) DESC, id LIMIT 1", [p.id, post]);
+  const left = (await query("SELECT count(*)::int AS n FROM profile_images WHERE profile_id=$1 AND used_at IS NULL AND used_post_id IS NULL", [p.id]))[0].n;
   if (!r.length) return { image: null, left: 0 };
-  return { image: { id: r[0].id, name: r[0].name, mime: r[0].mime, data: Buffer.from(r[0].data).toString("base64") }, left: left - 1 };
+  return { image: { id: r[0].id, name: r[0].name, mime: r[0].mime, data: Buffer.from(r[0].data).toString("base64") }, left };
+}
+
+/** Pictures nobody has described yet, per profile. The watcher has the agent look at them and write a short note. */
+async function imageStudyQueue() {
+  const off = await pausedSlugs();
+  const rows = await query("SELECT pf.slug, pf.name, array_agg(i.id ORDER BY i.id) AS ids FROM profile_images i JOIN profiles pf ON pf.id=i.profile_id WHERE i.note='' GROUP BY pf.slug, pf.name");
+  return { study: rows.filter((r) => !off.has(r.slug)).map((r) => ({ slug: r.slug, name: r.name, ids: r.ids.slice(0, 8) })) };
+}
+
+async function ownImage(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("SELECT id, name, mime, data FROM profile_images WHERE id=$1 AND profile_id=$2", [Number(b.id) || 0, p.id]);
+  if (!r.length) throw new FleetError("that picture is not in this profile's bank", 403);
+  return { p, img: r[0] };
+}
+
+async function imageGet(b) {
+  const { img } = await ownImage(b);
+  return { id: img.id, name: img.name, mime: img.mime, data: Buffer.from(img.data).toString("base64") };
+}
+
+async function imageNote(b) {
+  const { img } = await ownImage(b);
+  const note = String(b.note || "").trim().slice(0, 400);
+  if (!note) throw new FleetError("note required", 422);
+  await query("UPDATE profile_images SET note=$2 WHERE id=$1", [img.id, note]);
+  return { ok: true };
+}
+
+/** What this profile can still use: free pictures with their notes (no bytes). The agent matches posts to these. */
+async function imageBank(b) {
+  const p = await getProfile(b.slug);
+  const free = await query("SELECT id, name, note FROM profile_images WHERE profile_id=$1 AND used_at IS NULL AND used_post_id IS NULL ORDER BY id", [p.id]);
+  return { free };
+}
+
+/** Reserve a free picture of this profile for one of this profile's posts. */
+async function imageAssign(b) {
+  const { p, img } = await ownImage({ slug: b.slug, id: b.image_id });
+  const post = await query("SELECT id FROM posts WHERE id=$1 AND profile_id=$2", [Number(b.post_id) || 0, p.id]);
+  if (!post.length) throw new FleetError("that post is not this profile's", 403);
+  const r = await query("UPDATE profile_images SET used_post_id=$2 WHERE id=$1 AND used_at IS NULL AND used_post_id IS NULL RETURNING id", [img.id, post[0].id]);
+  if (!r.length) throw new FleetError("that picture is already taken", 409);
+  return { ok: true };
+}
+
+/** A picture the machine made (no fitting one in the bank). It goes in the same bank, reserved for the post, and the owner is told. */
+async function imageAddGenerated(b) {
+  const p = await getProfile(b.slug);
+  const post = await query("SELECT id FROM posts WHERE id=$1 AND profile_id=$2", [Number(b.post_id) || 0, p.id]);
+  if (!post.length) throw new FleetError("that post is not this profile's", 403);
+  const data = Buffer.from(String(b.data || ""), "base64");
+  if (!data.length || data.length > IMAGE_MAX) throw new FleetError("picture must be 1 byte to 3 MB", 422);
+  const sha = createHash("sha256").update(data).digest("hex");
+  const r = await query("INSERT INTO profile_images (profile_id,name,mime,bytes,sha,data,note,used_post_id) VALUES ($1,$2,'image/png',$3,$4,$5,$6,$7) ON CONFLICT (profile_id, sha) DO NOTHING RETURNING id",
+    [p.id, String(b.name || "made-by-machine.png").slice(0, 120), data.length, sha, data, String(b.note || "Made by the machine, no fitting picture was in the bank").slice(0, 400), post[0].id]);
+  if (r.length) await log(p.id, "image_generated", { image_id: r[0].id, post_id: post[0].id });
+  return { ok: true, id: r.length ? r[0].id : null };
+}
+
+/**
+ * Posting scheduler: profiles that are connected, have an approved card, are above the outreach score and not paused,
+ * and have fewer posts this week than allowed. The allowance is the profile's weekly target, capped by the owner setting post_week_max (default 2).
+ */
+async function postQueue() {
+  const off = await pausedSlugs();
+  const max = await numSetting("post_week_max", 2, 0, 7);
+  const rows = await query(
+    `SELECT p.slug, p.name, p.weekly_post_target AS target,
+            (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status<>'rejected' AND q.created_at > now() - interval '7 days') AS recent
+       FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
+      WHERE p.card_status='approved' AND p.score IS NOT NULL AND p.score >= p.outreach_unlock`);
+  return { post: rows.filter((r) => !off.has(r.slug)).map((r) => ({ slug: r.slug, name: r.name, need: Math.min(r.target, max) - r.recent })).filter((r) => r.need > 0) };
 }
 
 /** A picture goes on one post, once. A profile can only use its own pictures and its own posts. */
@@ -1078,7 +1154,7 @@ export async function replyRows(prospectId) {
 
 // ---------- notifications: one list of what needs the owner ----------
 
-const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed"]);
+const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed", "images_low"]);
 
 export async function notifications(limit = 50) {
   const out = [];
@@ -1104,6 +1180,15 @@ export async function notifications(limit = 50) {
   for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
   const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
   for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  // Picture bank: low or empty for a profile that posts, and pictures the machine made because none fitted.
+  try {
+    const off = await pausedSlugs();
+    const low = await query("SELECT pf.slug, pf.name, (SELECT count(*)::int FROM profile_images i WHERE i.profile_id=pf.id AND i.used_at IS NULL AND i.used_post_id IS NULL) AS free FROM profiles pf WHERE pf.card_status='approved'");
+    for (const l of low.filter((x) => x.free < 3 && !off.has(x.slug)))
+      out.push({ kind: "images_low", at: new Date(), href: `/profiles/${l.slug}`, text: `${l.name}'s picture bank is ${l.free === 0 ? "empty" : "running low"} (${l.free} left). Add pictures so posts can carry one.` });
+    const made = await query("SELECT e.at, p.slug, p.name FROM events e JOIN profiles p ON p.id=e.profile_id WHERE e.kind='image_generated' AND e.at >= now() - interval '3 days' ORDER BY e.at DESC LIMIT 10");
+    for (const m of made) out.push({ kind: "image_generated", at: m.at, href: `/profiles/${m.slug}`, text: `A picture was made for ${m.name}'s post because none in the bank fitted. Add real pictures when you can.` });
+  } catch {} // the picture table may not exist on an older database
   const pool = await poolStats();
   if (pool.imported > 0 && pool.low) out.push({ kind: "pool_low", at: new Date(), href: "/team", text: `The pool is running low: ${pool.ready} people left${pool.days_left == null ? "" : ` (about ${pool.days_left} days)`}.` });
   if (pool.need_roster) out.push({ kind: "roster_needed", at: new Date(), href: "/people", text: "BNI people are running low. Import a fresh BNI roster." });
@@ -1344,6 +1429,13 @@ const FLEET = {
   regen_apply: regenApply,
   image_pick: imagePick,
   image_use: imageUse,
+  image_study_queue: imageStudyQueue,
+  image_get: imageGet,
+  image_note: imageNote,
+  image_bank: imageBank,
+  image_assign: imageAssign,
+  image_add_generated: imageAddGenerated,
+  post_queue: postQueue,
   due_followups: dueFollowups,
   record_reply: recordReply,
   queue_post: queuePost,
@@ -1369,6 +1461,7 @@ const PAUSED_BLOCKS = new Set([
   "due_replies", "reply_sent", "reply_failed", "claim_daily", "assign_send_times", "due_to_send", "find_candidates", "verify_match",
   "record_outreach", "claim", "queue_draft", "due_followups", "record_reply", "queue_post", "queue_engagement", "approved_posts",
   "record_posted", "find_prospect", "import_prospects", "pool_check", "image_pick", "image_use",
+  "image_get", "image_note", "image_bank", "image_assign", "image_add_generated",
 ]);
 
 const APPROVABLE = {
@@ -1477,6 +1570,12 @@ const UI = {
   },
   // Power switch: off = the watcher skips this profile (no sign-in window, scan, score or sign-out check). Nothing is deleted.
   regenerate: regenRequest,
+  // "Check score again": the watcher scores this profile once more (every one of the 12 parts). The old score stays until the new one lands.
+  async rescore(b) {
+    const p = await getProfile(b.slug);
+    await setSetting(`score_redo:${p.slug}`, "1");
+    return { ok: true };
+  },
   image_upload: imageUpload,
   image_delete: imageDelete,
   async set_profile_active(b) {
