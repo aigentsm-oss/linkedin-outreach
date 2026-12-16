@@ -88,3 +88,9 @@ test("words per mistake: one error in each window of N words, only the fixed ste
   assert.equal(mistake(words, { every: 20, seed: 4 }).modified, mistake(words, { every: 20, seed: 4 }).modified);
   assert.throws(() => mistake("hello there", { every: 25 }), /every must be one of/);
 });
+
+test("the dashboard copy gives the same output as the skill", async () => {
+  const lib = await import("../dashboard/lib/mistake.mjs");
+  const t = "Please review the contracts carefully before signing anything tomorrow morning, and send every question to the team so that nothing important gets missed this week by anyone at all";
+  for (const o of [{ every: 20, seed: 2 }, { every: 30, seed: 5 }, { frequency: "high", seed: 3 }]) assert.deepEqual(lib.mistake(t, o), mistake(t, o));
+});

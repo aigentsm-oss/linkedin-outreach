@@ -6,6 +6,7 @@ import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
 import MatchCheckToggle from "../../components/MatchCheckToggle";
 import OwnerControls from "../../components/OwnerControls";
+import MistakeLab from "../../components/MistakeLab";
 import ReplyModeToggle from "../../components/ReplyModeToggle";
 import LowercaseToggle from "../../components/LowercaseToggle";
 import WorkspaceCard from "../../components/WorkspaceCard";
@@ -48,6 +49,7 @@ export default async function Settings() {
         </div>
       </div>
       <OwnerControls limits={limits} />
+      <MistakeLab />
       <div className="card">
         <div className="cardtitle">Each profile<Tip text="Requests a day, posts a week, the score needed to start, and reading BNI Connect are set per profile, on that profile's page." /></div>
         {senders.map((s) => (
