@@ -17,7 +17,7 @@ options and seed always give the same output.
 ## Use it: `/mistake`
 
 ```bash
-node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--types transposition,omission,duplication,substitution] [--seed N] [--lang en] [--compare] [--json] "text"
+node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--keep Name1,Name2] [--types transposition,omission,duplication,substitution] [--seed N] [--lang en] [--compare] [--json] "text"
 ```
 
 Text can also be piped in with `-`. Defaults: `--freq medium`, all four types, `--seed 1`, `--lang en`.
@@ -28,6 +28,7 @@ Text can also be piped in with `-`. Defaults: `--freq medium`, all four types, `
 | --- | --- | --- |
 | Words per mistake | `--every` 20, 30, 40, 50, 60 or 70 (nothing in between) | One error at a random spot in each window of that many words. A short text under the number may get none. Overrides `--freq` |
 | Frequency | `low` 8%, `medium` 20%, `high` 40% | Chance that an eligible word gets one error (used when `--every` is not given) |
+| Names to keep | `--keep Anna,Pawan` | Words that are never changed, even at the start of a sentence. The word right after Hi, Hello, Hey or Dear is always kept |
 | Error types | `transposition`, `omission`, `duplication`, `substitution` | Which kinds may be used (default all four) |
 | Language | `en` | English only; any other value is refused |
 | Output | modified text (default) or `--compare` | Comparison shows original, modified and the list of changes |

@@ -94,3 +94,11 @@ test("the dashboard copy gives the same output as the skill", async () => {
   const t = "Please review the contracts carefully before signing anything tomorrow morning, and send every question to the team so that nothing important gets missed this week by anyone at all";
   for (const o of [{ every: 20, seed: 2 }, { every: 30, seed: 5 }, { frequency: "high", seed: 3 }]) assert.deepEqual(lib.mistake(t, o), mistake(t, o));
 });
+
+test("names stay whole: listed names, and the word after Hi/Hello/Dear, are never changed", () => {
+  const t = "Hi Harshit, Pawan and Nair will review contracts carefully. Pawan agreed.";
+  for (let seed = 0; seed < 60; seed++) {
+    const out = mistake(t, { frequency: "high", seed, keep: ["Pawan", "nair"] }).modified;
+    for (const name of ["Harshit,", "Pawan", "Nair"]) assert.ok(out.includes(name), `${name} changed in: ${out}`);
+  }
+});

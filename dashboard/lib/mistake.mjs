@@ -1,7 +1,7 @@
 // Browser copy of skills/mistake/mistake.mjs (same code minus the command line). tests/mistake.test.mjs checks both give the same output.
 // mistake: adds controlled spelling errors to TEST text, for QA and typo-handling experiments.
 // Pure and seeded: the same text, options and seed always give the same result.
-// Usage:  node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--types transposition,omission,duplication,substitution]
+// Usage:  node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--keep Name1,Name2] [--types transposition,omission,duplication,substitution]
 //                                          [--seed N] [--lang en] [--compare] [--json] "text"   (or pipe text in with "-")
 
 export const FREQ = { low: 0.08, medium: 0.2, high: 0.4 };
@@ -39,7 +39,7 @@ function swapOne(word, type, r) {
 
 /**
  * @param {string} text  explicitly supplied TEST text
- * @param {{every?: 20|30|40|50|60|70, frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
+ * @param {{keep?: string[], every?: 20|30|40|50|60|70, frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
  * @returns {{original: string, modified: string, changes: {from: string, to: string, type: string}[], options: object}}
  */
 export function mistake(text, o = {}) {
@@ -51,7 +51,9 @@ export function mistake(text, o = {}) {
   const every = o.every == null ? 0 : Number(o.every);
   if (every && !EVERY.includes(every)) throw new Error(`every must be one of ${EVERY.join(", ")}`);
   const r = rng(seed), p = FREQ[frequency], changes = [];
-  let sentenceStart = true, wc = 0, win = -1, target = 0, placed = false;
+  // Names are never changed: the ones you list, and the word right after Hi / Hello / Hey / Dear.
+  const keep = new Set((o.keep || []).map((w) => String(w).trim().toLowerCase()).filter(Boolean));
+  let afterGreeting = false, sentenceStart = true, wc = 0, win = -1, target = 0, placed = false;
   const modified = String(text).split(CODE).map((part, k) => {
     if (k % 2 === 1) return part; // code is never changed
     return part.split(/(\s+)/).map((tok) => {
@@ -63,6 +65,8 @@ export function mistake(text, o = {}) {
       const m = tok.match(/^([("'[]*)([A-Za-z]+)([^A-Za-z]*)$/);
       if (!m || protectedToken(tok)) return tok;
       const [, pre, word, post] = m;
+      const greeted = afterGreeting; afterGreeting = /^(hi|hello|hey|dear)$/i.test(word);
+      if (greeted || keep.has(word.toLowerCase())) return tok;
       if (/^[A-Z]/.test(word) && !start) return tok; // a capital in mid-sentence is probably a name
       if (every ? placed || idx - win * every < target : r() >= p) return tok;
       const type = types[Math.floor(r() * types.length)];

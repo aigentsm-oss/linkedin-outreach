@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // mistake: adds controlled spelling errors to TEST text, for QA and typo-handling experiments.
 // Pure and seeded: the same text, options and seed always give the same result.
-// Usage:  node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--types transposition,omission,duplication,substitution]
+// Usage:  node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--keep Name1,Name2] [--types transposition,omission,duplication,substitution]
 //                                          [--seed N] [--lang en] [--compare] [--json] "text"   (or pipe text in with "-")
 import { fileURLToPath } from "node:url";
 
@@ -40,7 +40,7 @@ function swapOne(word, type, r) {
 
 /**
  * @param {string} text  explicitly supplied TEST text
- * @param {{every?: 20|30|40|50|60|70, frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
+ * @param {{keep?: string[], every?: 20|30|40|50|60|70, frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
  * @returns {{original: string, modified: string, changes: {from: string, to: string, type: string}[], options: object}}
  */
 export function mistake(text, o = {}) {
@@ -52,7 +52,9 @@ export function mistake(text, o = {}) {
   const every = o.every == null ? 0 : Number(o.every);
   if (every && !EVERY.includes(every)) throw new Error(`every must be one of ${EVERY.join(", ")}`);
   const r = rng(seed), p = FREQ[frequency], changes = [];
-  let sentenceStart = true, wc = 0, win = -1, target = 0, placed = false;
+  // Names are never changed: the ones you list, and the word right after Hi / Hello / Hey / Dear.
+  const keep = new Set((o.keep || []).map((w) => String(w).trim().toLowerCase()).filter(Boolean));
+  let afterGreeting = false, sentenceStart = true, wc = 0, win = -1, target = 0, placed = false;
   const modified = String(text).split(CODE).map((part, k) => {
     if (k % 2 === 1) return part; // code is never changed
     return part.split(/(\s+)/).map((tok) => {
@@ -64,6 +66,8 @@ export function mistake(text, o = {}) {
       const m = tok.match(/^([("'[]*)([A-Za-z]+)([^A-Za-z]*)$/);
       if (!m || protectedToken(tok)) return tok;
       const [, pre, word, post] = m;
+      const greeted = afterGreeting; afterGreeting = /^(hi|hello|hey|dear)$/i.test(word);
+      if (greeted || keep.has(word.toLowerCase())) return tok;
       if (/^[A-Z]/.test(word) && !start) return tok; // a capital in mid-sentence is probably a name
       if (every ? placed || idx - win * every < target : r() >= p) return tok;
       const type = types[Math.floor(r() * types.length)];
@@ -85,11 +89,11 @@ export function render(res, { compare = false } = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const a = process.argv.slice(2), val = (f) => { const i = a.indexOf(f); return i >= 0 ? a[i + 1] : undefined; };
-  const flags = new Set(["--freq", "--every", "--types", "--seed", "--lang"]);
+  const flags = new Set(["--freq", "--every", "--keep", "--types", "--seed", "--lang"]);
   const rest = a.filter((x, i) => !x.startsWith("--") && !flags.has(a[i - 1]));
   const read = async () => rest[0] === "-" || !rest.length ? (await new Promise((ok) => { let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => ok(s)); })) : rest.join(" ");
   try {
-    const res = mistake(await read(), { frequency: val("--freq"), every: val("--every"), types: val("--types")?.split(","), seed: val("--seed") ? Number(val("--seed")) : undefined, language: val("--lang") });
+    const res = mistake(await read(), { frequency: val("--freq"), every: val("--every"), keep: val("--keep")?.split(","), types: val("--types")?.split(","), seed: val("--seed") ? Number(val("--seed")) : undefined, language: val("--lang") });
     console.log(a.includes("--json") ? JSON.stringify(res, null, 2) : render(res, { compare: a.includes("--compare") }));
   } catch (e) { console.error("mistake:", e.message); process.exit(1); }
 }
