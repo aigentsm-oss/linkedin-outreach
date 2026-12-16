@@ -111,7 +111,14 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
   const mcp = JSON.stringify({ mcpServers: { browser: process.platform === "win32"
     ? { command: "cmd", args: ["/c", "npx", "@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] }
     : { command: "npx", args: ["@playwright/mcp@latest", "--cdp-endpoint", `http://127.0.0.1:${port}`] } } });
-  const prompt = kind === "score"
+  const prompt = kind === "pool"
+    ? `Read skills/li-fleet-pool/SKILL.md and follow it for the profile with slug "${slug}" only. The pool is running low: fill it. ` +
+      `The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
+      `Read people from BNI first (only if this profile has Read BNI Connect on, within the daily caps from bni_budget); take their name, company, category, country and LinkedIn link if BNI shows one. ` +
+      `People BNI shows without a LinkedIn link go in with no link and are matched later. If BNI gives nothing more, top up from LinkedIn search as the skill says. ` +
+      `Never send a connection request or a message from this job. ` +
+      `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
+    : kind === "score"
     ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
       `Its voice card is already approved: read it with python fleet/fleet.py context ${slug}. The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
       `Score with li-profile, and score ALL 12 parts: before you score, open and look at the top card (take a screenshot for the banner and photo), Featured, Experience, Skills, Recommendations and recent Activity. ` +
@@ -137,7 +144,7 @@ function runScan(s, env, base, kind = "scan") {
     p.on("close", async (code) => {
       // Success is what the dashboard says, not what the agent says: a draft card must exist now.
       let ok = false;
-      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: kind + "_queue" }) }); const j = await r.json(); ok = code === 0 && !(j[kind] || []).some((x) => x.slug === s.slug); } catch {}
+      try { const r = await fetch(base + "/api/fleet", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.FLEET_TOKEN }, body: JSON.stringify({ action: kind + "_queue" }) }); const j = await r.json(); ok = code === 0 && (kind === "pool" || !(j[kind] || []).some((x) => x.slug === s.slug)); } catch {}
       if (!ok) console.error(out.slice(-700)); // the agent's last words: why a scan did not finish
       done(ok);
       if (/not logged in/i.test(out)) console.error("The scan agent (Claude Code) is not signed in. In this terminal run:  claude  then type  /login  and finish in the browser. The scan retries by itself.");
@@ -348,7 +355,8 @@ async function main() {
         const { score = [] } = await api("score_queue").catch(() => ({})); // an older server may not know this yet
         const { study = [] } = await api("image_study_queue").catch(() => ({}));
         const { post = [] } = await api("post_queue").catch(() => ({}));
-        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
+        const { pool = [] } = await api("pool_queue").catch(() => ({}));
+        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...pool.map((x) => ({ x, kind: "pool" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
         const job = jobs.find((j) => !(cooldown.get(j.kind + ":" + j.x.slug) > Date.now()));
         if (job) {
           const { x, kind } = job, key = kind + ":" + x.slug;
@@ -356,6 +364,7 @@ async function main() {
           const say = {
             scan: [`Scanning ${x.name} ...`, `Scan finished for ${x.name}. The draft card is on the dashboard.`],
             score: [`Scoring ${x.name} (approved voice card) ...`, `Score saved for ${x.name}. Rewrites wait on the Approvals page.`],
+            pool: [`Filling the people pool through ${x.name} (${x.bni ? "BNI first, then LinkedIn search" : "LinkedIn search"}; ${x.ready} left) ...`, `Pool run finished for ${x.name}.`],
             study: [`Looking at ${x.name}'s new pictures ...`, `Pictures described for ${x.name}.`],
             post: [`Drafting this week's post${x.need === 1 ? "" : "s"} for ${x.name} ...`, `Posts drafted for ${x.name}. They wait on the Approvals page.`],
           }[kind];
@@ -363,6 +372,7 @@ async function main() {
           (kind === "study" ? runStudy(x, env, base, api) : kind === "post" ? runPost(x, env, base, api, chrome) : runScan(x, env, base, kind)).then((ok) => {
             console.log(ok ? say[1] : `${kind} did not finish for ${x.name}; will retry in 10 minutes.`);
             if (!ok) cooldown.set(key, Date.now() + 10 * 60_000);
+            if (kind === "pool") cooldown.set(key, Date.now() + 6 * 3600_000); // BNI and search have daily caps: try again in 6 hours either way
             scanning = "";
           }).catch((e) => { console.error(e.message); cooldown.set(key, Date.now() + 10 * 60_000); scanning = ""; });
         }

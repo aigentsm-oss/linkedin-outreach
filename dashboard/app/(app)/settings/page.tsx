@@ -7,6 +7,7 @@ import FollowupModeToggle from "../../components/FollowupModeToggle";
 import MatchCheckToggle from "../../components/MatchCheckToggle";
 import OwnerControls from "../../components/OwnerControls";
 import ReplyModeToggle from "../../components/ReplyModeToggle";
+import LowercaseToggle from "../../components/LowercaseToggle";
 import WorkspaceCard from "../../components/WorkspaceCard";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,10 @@ export default async function Settings() {
         </div>
         <div className="listrow">
           <div className="grow"><ReplyModeToggle auto={replies} /></div>
+        </div>
+        <div className="listrow">
+          <div className="grow"><div className="name">Write messages in lowercase: {limits.style_lowercase ? "on" : "off"}</div><div className="sub">Connection notes, messages, follow-ups and comments. Posts keep normal capitals.</div></div>
+          <LowercaseToggle on={limits.style_lowercase} />
         </div>
         <div className="listrow">
           <div className="grow"><div className="name">Right person check: {match ? "on" : "off"}<Tip text={match ? "Before any connection request, the name and company on the real profile must match. A wrong match is stopped for good." : "Off: requests and follows can go out without the name and company check. Turn it back on for safer outreach."} /></div></div>

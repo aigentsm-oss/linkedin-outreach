@@ -16,7 +16,7 @@ async function load(n, company = (i) => `Co${i}`) {
   return F("import_prospects", { rows, source: "test.csv" });
 }
 
-beforeEach(async () => { await resetForTests(); });
+beforeEach(async () => { await resetForTests(); await U("set_limits", { new_per_day_max: 5 }); }); // older tests expect exactly 5 a day; the random 5 to 8 range has its own test
 
 test("URL normalisation collapses every variant of the same profile", () => {
   const v = ["https://www.linkedin.com/in/Jane-Doe/", "http://linkedin.com/in/jane-doe?utm=1", "https://uk.linkedin.com/in/jane-doe/#x", "linkedin.com/in/jane-doe"];
@@ -870,4 +870,50 @@ test("scheduler, picture matching, made pictures, notifications, score again", a
   assert.ok((await F("score_queue")).score.some((s) => s.slug === "sc"), "check again: scored once more");
   await F("audit_record", { slug: "sc", score: 85, breakdown: {} });
   assert.ok(!(await F("score_queue")).score.some((s) => s.slug === "sc"), "done: not queued again");
+});
+
+test("lowercase style: messages and comments follow the dashboard setting, posts and replies are untouched", async () => {
+  const { lowerStyle, ownerLimits } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal(lowerStyle("Hello Anna. I saw your post on Pricing. It was great!"), "hello Anna. i saw your post on Pricing. it was great!");
+  assert.equal(lowerStyle("NASA and ABC stay.\nThanks, I'm in Pune."), "NASA and ABC stay.\nthanks, i'm in Pune.");
+  assert.equal((await ownerLimits()).style_lowercase, true, "on by default");
+  await mkProfile("lc", "LC", ["x"]); await load(2);
+  const [p1] = (await F("claim", { slug: "lc", n: 1 })).claimed;
+  await F("queue_draft", { slug: "lc", prospect_id: p1.id, kind: "invite", body: "Saw your post on pricing. I run ops at a small studio. Would like to follow along.", humanizer_score: GOOD });
+  const body = async () => (await query("SELECT body FROM drafts ORDER BY id DESC LIMIT 1"))[0].body;
+  assert.equal(await body(), "saw your post on pricing. i run ops at a small studio. would like to follow along.");
+  await U("set_limits", { style_lowercase: false });
+  await F("queue_post", { slug: "lc", theme: "x", post_type: "proof", body: "A Post keeps its capitals. I wrote it myself last Tuesday, and it cost us 12k.", humanizer_score: GOOD });
+  assert.ok((await query("SELECT body FROM posts"))[0].body.startsWith("A Post"), "posts are never changed");
+});
+
+test("daily share is random between the two numbers, fixed for the day; the pool refills a reader at 20 left of 100 (cap 80)", async () => {
+  await U("set_limits", { new_per_day: 5, new_per_day_max: 8 });
+  const seen = new Set();
+  for (const s of ["d1", "d2", "d3", "d4", "d5", "d6"]) {
+    await mkProfile(s, s.toUpperCase(), ["x"]);
+    await F("card_save", { slug: s, voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", network: ["Law"], wants: ["Clients"], gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
+    await U("card_approve", { slug: s });
+  }
+  await load(80, (i) => `Co${i}`);
+  await query("UPDATE prospects SET industry='Legal'");
+  for (const s of ["d1", "d2", "d3", "d4", "d5", "d6"]) {
+    const r = await F("claim_daily", { slug: s });
+    assert.ok(r.wanted >= 5 && r.wanted <= 8, `${s} got ${r.wanted}`);
+    seen.add(r.wanted);
+  }
+  assert.ok(seen.size > 1, "not everybody gets the same number");
+
+  // pool: 80 people were loaded, about 40 are claimed, so more than 20 remain: no refill yet
+  assert.equal((await F("pool_queue")).pool.length, 0);
+  await query("UPDATE prospects SET owner_profile_id=(SELECT id FROM profiles LIMIT 1), status='claimed' WHERE status='new' AND id IN (SELECT id FROM prospects WHERE status='new' ORDER BY id LIMIT 100)");
+  for (const s of ["d1", "d2"]) await F("account_status", { slug: s, provider: "linkedin", status: "connected" });
+  const q1 = (await F("pool_queue")).pool;
+  assert.equal(q1.length, 1);
+  assert.equal(q1[0].bni, false, "no BNI reader: LinkedIn search tops it up");
+  await U("set_bni_read", { slug: "d2", on: true });
+  const q2 = (await F("pool_queue")).pool;
+  assert.equal(q2[0].slug, "d2");
+  assert.equal(q2[0].bni, true, "the BNI reader does the refill");
+  assert.equal(q2[0].want, 100);
 });

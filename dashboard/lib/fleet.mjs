@@ -232,6 +232,7 @@ async function queueDraft(b) {
   const pr = await query("SELECT * FROM prospects WHERE id=$1", [Number(b.prospect_id) || 0]);
   if (!pr.length) throw new FleetError("prospect is not in your database. Outreach goes to the database only.", 404);
   const pro = pr[0];
+  b.body = await styled(b.body);
   if (pro.owner_profile_id !== p.id) throw new FleetError(`prospect belongs to another profile (or is unclaimed). '${p.slug}' may not contact them.`, 409);
   if (["replied", "stopped", "closed"].includes(pro.status)) throw new FleetError(`prospect is ${pro.status}: no further messages`, 409);
 
@@ -412,7 +413,7 @@ async function queueEngagement(b) {
   }
   const r = await query(
     "INSERT INTO engagements (profile_id,kind,target_author,target_ref,body,humanizer_score) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-    [p.id, b.kind, b.target_author || "", b.target_ref || "", b.body, b.humanizer_score]
+    [p.id, b.kind, b.target_author || "", b.target_ref || "", await styled(b.body), b.humanizer_score]
   );
   if (await autoApproveOn()) {
     await setApproval({ entity: "engagement", id: r[0].id }, "approved");
@@ -664,6 +665,25 @@ async function scoreQueue() {
   return { score: rows.filter((r) => !off.has(r.slug)) };
 }
 
+/**
+ * The pool refill job. When few people are left (pool_target minus pool_cap, 20 by default), one connected profile fills the pool again:
+ * the BNI reader (a profile with Read BNI Connect on, normally Pawan) reads BNI; when BNI gives nothing more, the same run tops up from LinkedIn search.
+ * Connection requests and follow-ups only ever happen on LinkedIn. Returns at most one job.
+ */
+async function poolQueue() {
+  const target = await numSetting("pool_target", 100, 10, 1000), cap = await numSetting("pool_cap", 80, 5, 1000);
+  const stats = await poolStats();
+  if (stats.ready > Math.max(0, target - cap)) return { pool: [] };
+  const off = await pausedSlugs();
+  const live = (await query(
+    `SELECT p.slug, p.name FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
+      WHERE p.card_status='approved' ORDER BY p.id`)).filter((r) => !off.has(r.slug));
+  let pick = null;
+  for (const r of live) if (!pick && (await bniReadOn(r.slug))) pick = { ...r, bni: true };
+  if (!pick && live[0]) pick = { ...live[0], bni: false };
+  return { pool: pick ? [{ slug: pick.slug, name: pick.name, ready: stats.ready, want: target - stats.ready, bni: pick.bni }] : [] };
+}
+
 /** One row per sender with both providers, so the Connect page can show every sender at once (5 now, more later). */
 export async function accountsOverview() {
   const profiles = await query("SELECT id, slug, name, linkedin_url, bni_member, bni_url, chapter, score, outreach_unlock, card_status FROM profiles ORDER BY id");
@@ -788,8 +808,8 @@ async function regenApply(b) {
   if (r[0].st !== "pending") throw new FleetError(`already ${r[0].st}`, 409);
   if (b.entity === "draft" && r[0].kind === "invite" && text.length > 300) throw new FleetError("a connection note is 300 characters at most", 422);
   if (b.entity === "post") await query("UPDATE posts SET body=$2, first_line=$3, humanizer_score=NULL WHERE id=$1", [id, text, text.split("\n")[0].slice(0, 200)]);
-  else if (b.entity === "draft") await query("UPDATE drafts SET body=$2, humanizer_score=NULL WHERE id=$1", [id, text]);
-  else if (b.entity === "engagement") await query("UPDATE engagements SET body=$2, humanizer_score=NULL WHERE id=$1", [id, text]);
+  else if (b.entity === "draft") await query("UPDATE drafts SET body=$2, humanizer_score=NULL WHERE id=$1", [id, await styled(text)]);
+  else if (b.entity === "engagement") await query("UPDATE engagements SET body=$2, humanizer_score=NULL WHERE id=$1", [id, await styled(text)]);
   else await query("UPDATE profile_versions SET after_text=$2 WHERE id=$1", [id, text]);
   await query("DELETE FROM settings WHERE key=$1", [`regen:${b.entity}:${id}`]);
   return { ok: true };
@@ -1024,7 +1044,9 @@ async function claimDaily(b) {
   const cats = cleanStrategy(p.strategy || {}).gap_categories;
   if (!cats.length) throw new FleetError("the strategy card has no gap categories", 422);
   const used = await query("SELECT COALESCE(sum((detail->>'n')::int),0)::int AS n FROM events WHERE profile_id=$1 AND kind='claim' AND at >= date_trunc('day', now())", [p.id]);
-  const batch = await numSetting("new_per_day", 5, 1, 20);
+  // Each profile gets its own random batch between new_per_day and new_per_day_max, fixed for the whole day.
+  const lo = await numSetting("new_per_day", 5, 1, 20), hi = Math.max(lo, await numSetting("new_per_day_max", 8, 1, 20));
+  const batch = lo + Math.floor(mulberry(p.id * 100003 + Math.floor(Date.now() / 86400000))() * (hi - lo + 1));
   const want = Math.min(batch - used[0].n, Number(b.n) || batch);
   if (want <= 0) throw new FleetError(`daily batch of ${batch} already claimed for '${p.slug}'`, 429);
   const day = Math.floor(Date.now() / 86400000);
@@ -1217,14 +1239,29 @@ export async function repliesOn() {
 }
 
 // key: [default, min, max]
-const NUM_SETTINGS = { new_per_day: [5, 1, 20], search_cap: [25, 1, 100], low_water_mark: [60, 5, 1000], bni_open_cap: [20, 1, 60], bni_search_cap: [10, 1, 30] };
+// new_per_day..new_per_day_max: each profile's daily batch is a random whole number in that range (same all day).
+// pool_target: refill the pool up to this many people. pool_cap: hand out this many of them; the rest (target minus cap) is the refill trigger.
+const NUM_SETTINGS = { new_per_day: [5, 1, 20], new_per_day_max: [8, 1, 20], search_cap: [25, 1, 100], low_water_mark: [60, 5, 1000], bni_open_cap: [20, 1, 60], bni_search_cap: [10, 1, 30], pool_target: [100, 10, 1000], pool_cap: [80, 5, 1000] };
 
 export async function ownerLimits() {
   const out = {};
   for (const [k, [def, min, max]] of Object.entries(NUM_SETTINGS)) out[k] = await numSetting(k, def, min, max);
   out.replies_on = await repliesOn();
+  out.style_lowercase = await lowercaseOn();
   return out;
 }
+
+/** Owner style setting (default on): connection notes, messages, follow-ups and comments are written in lowercase. Posts are not touched. */
+export async function lowercaseOn() {
+  const r = await query("SELECT value FROM settings WHERE key='style_lowercase'");
+  return !(r.length > 0 && r[0].value === "off");
+}
+
+/** Lowercase the start of each sentence and the word I. Names and acronyms in the middle of a sentence keep their capitals, so the text is mostly lowercase. */
+export function lowerStyle(text) {
+  return String(text).replace(/(^|[.!?]["')\]]?\s+|\n\s*)([A-Z])(?=[a-z])/g, (m, a, c) => a + c.toLowerCase()).replace(/\bI\b/g, "i");
+}
+async function styled(text) { return (await lowercaseOn()) ? lowerStyle(text) : String(text); }
 
 /** Reading BNI Connect is off until the owner switches it on for that sender. */
 export async function bniReadOn(slug) {
@@ -1436,6 +1473,7 @@ const FLEET = {
   image_assign: imageAssign,
   image_add_generated: imageAddGenerated,
   post_queue: postQueue,
+  pool_queue: poolQueue,
   due_followups: dueFollowups,
   record_reply: recordReply,
   queue_post: queuePost,
@@ -1551,6 +1589,7 @@ const UI = {
       await setSetting(k, n);
     }
     if (b.replies_on != null) await setSetting("replies", b.replies_on ? "on" : "off");
+    if (b.style_lowercase != null) await setSetting("style_lowercase", b.style_lowercase ? "on" : "off");
     return { ok: true, limits: await ownerLimits() };
   },
   async set_profile_limits(b) {
