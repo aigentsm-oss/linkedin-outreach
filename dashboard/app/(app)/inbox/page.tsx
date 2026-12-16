@@ -5,6 +5,7 @@ import ReplyModeToggle from "../../components/ReplyModeToggle";
 import { Avatar, Pill, SectionHead, StatusPill, fmtTime } from "../../components/bits";
 import Composer from "../../components/Composer";
 import PersonActions from "../../components/PersonActions";
+import BookMeeting from "../../components/BookMeeting";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export default async function Inbox({ searchParams }: { searchParams: { lead?: s
                 ))}
               </div>
               <Composer key={open ? open.id + open.status : "none"} reply={open} auto={auto} />
+              <BookMeeting leadId={lead.id} />
               <div style={{ marginTop: 12 }}><PersonActions id={lead.id} /></div>
             </>
           )}

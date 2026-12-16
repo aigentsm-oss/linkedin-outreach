@@ -934,3 +934,45 @@ test("meeting spotting: a link or a request to meet in a prospect's message beco
   const n = (await notifications(50)).find((x) => x.kind === "meeting_proposed");
   assert.ok(n && /meeting link/.test(n.text) && n.text.includes("calendly.com/ana/30min"));
 });
+
+test("google calendar: sealed token, signed state, book meeting puts a Meet on that profile's calendar and returns the line to send", async () => {
+  process.env.SESSION_SECRET ||= "test-secret-0000000000000000000001";
+  process.env.GOOGLE_CLIENT_ID = "id"; process.env.GOOGLE_CLIENT_SECRET = "sec";
+  const g = await import("../dashboard/lib/gcal.mjs");
+  const { gcalSave, gcalStatus } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal(g.open(g.seal("abc")), "abc");
+  assert.notEqual(g.seal("abc"), g.seal("abc"), "fresh iv every time");
+  const st = g.signState("pawan");
+  assert.equal(g.checkState(st), "pawan");
+  assert.equal(g.checkState(st.replace(/.$/, (c) => (c === "A" ? "B" : "A"))), null, "tampered state refused");
+  assert.equal(g.checkState(st, Date.now() + 11 * 60_000), null, "state expires after 10 minutes");
+  assert.ok(g.authUrl("https://x.test/api/google/callback", "pawan").includes("access_type=offline"));
+
+  await mkProfile("gc", "GC", ["x"]); await load(2);
+  const [p1] = (await F("claim", { slug: "gc", n: 1 })).claimed;
+  await assert.rejects(() => U("book_meeting", { prospect_id: p1.id, start: "2099-01-05T10:00" }), /connect Google Calendar/);
+  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: false, email: "" });
+  await gcalSave("gc", "refresh-123", "owner@example.com");
+  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: true, email: "owner@example.com" });
+  const raw = (await query("SELECT value FROM settings WHERE key='gcal:gc'"))[0].value;
+  assert.ok(!raw.includes("refresh-123"), "token is not stored in plain text");
+
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init?.body && String(init.body)]);
+    if (String(url).includes("oauth2.googleapis.com")) return new Response(JSON.stringify({ access_token: "at" }), { status: 200 });
+    return new Response(JSON.stringify({ hangoutLink: "https://meet.google.com/aaa-bbbb-ccc", htmlLink: "https://calendar.google.com/e/1", id: "e1" }), { status: 200 });
+  };
+  try {
+    await assert.rejects(() => U("book_meeting", { prospect_id: p1.id, start: "2001-01-05T10:00" }), /future/);
+    const r = await U("book_meeting", { prospect_id: p1.id, start: "2099-01-05T10:00", minutes: 30 });
+    assert.equal(r.link, "https://meet.google.com/aaa-bbbb-ccc");
+    assert.ok(r.text.includes("https://meet.google.com/aaa-bbbb-ccc"));
+    const ev = calls.find((c) => c[0].includes("/calendars/primary/events"));
+    assert.ok(ev, "event created on the primary calendar");
+    assert.ok(!JSON.parse(ev[1]).attendees, "prospect is not invited by email");
+  } finally { globalThis.fetch = realFetch; }
+  await U("gcal_disconnect", { slug: "gc" });
+  assert.equal((await gcalStatus("gc")).connected, false);
+});

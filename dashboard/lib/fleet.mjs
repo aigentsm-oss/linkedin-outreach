@@ -6,6 +6,7 @@
 //   uiAction(action, body)     - what the signed-in human may do. Approvals live here only.
 import { createHash } from "node:crypto";
 import { query } from "./db.mjs";
+import * as gcal from "./gcal.mjs";
 
 export class FleetError extends Error {
   constructor(message, code = 400) {
@@ -966,6 +967,48 @@ async function imageUse(b) {
   return { ok: true };
 }
 
+/** Google Calendar, one per profile: the owner's own Google sign-in, kept encrypted as setting 'gcal:<slug>'. */
+export async function gcalSave(slug, refreshToken, email) {
+  const p = await getProfile(slug);
+  await setSetting(`gcal:${p.slug}`, gcal.seal(JSON.stringify({ refresh_token: refreshToken, email })));
+  await log(p.id, "gcal_connected", { email });
+}
+
+async function gcalRead(slug) {
+  const r = await query("SELECT value FROM settings WHERE key=$1", [`gcal:${slug}`]);
+  if (!r.length) return null;
+  try { return JSON.parse(gcal.open(r[0].value)); } catch { return null; }
+}
+
+/** For the profile page: is Google set up on the server, and is this profile connected (and as which account)? */
+export async function gcalStatus(slug) {
+  const t = await gcalRead(slug);
+  return { configured: gcal.configured(), connected: !!t, email: t?.email || "" };
+}
+
+/** Book a Google Meet on this profile's own calendar for a prospect, and give back the line to send them on LinkedIn. The owner sends it; nothing is sent here. */
+async function bookMeeting(b) {
+  const pr = await query("SELECT id, name, owner_profile_id FROM prospects WHERE id=$1", [Number(b.prospect_id) || 0]);
+  if (!pr.length || !pr[0].owner_profile_id) throw new FleetError("prospect not found", 404);
+  const p = (await query("SELECT * FROM profiles WHERE id=$1", [pr[0].owner_profile_id]))[0];
+  const t = await gcalRead(p.slug);
+  if (!t) throw new FleetError(`connect Google Calendar on ${p.name}'s profile page first`, 409);
+  const m = String(b.start || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m) throw new FleetError("pick a date and time", 422);
+  const minutes = Number(b.minutes) || 30;
+  if (minutes < 15 || minutes > 120) throw new FleetError("a meeting is 15 to 120 minutes", 422);
+  const tz = validTz(p.timezone) ? p.timezone : "Asia/Kolkata";
+  const startMs = localToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], tz);
+  if (startMs < Date.now()) throw new FleetError("pick a time in the future", 422);
+  let made;
+  try {
+    made = await gcal.createMeet(t.refresh_token, { title: `Call with ${pr[0].name || "a prospect"} (${p.name})`, description: "Booked from Orbit. The Meet link was sent to the prospect in a LinkedIn message.", startIso: new Date(startMs).toISOString(), minutes, timeZone: tz });
+  } catch (e) { throw new FleetError(`Google Calendar: ${e.message}`, 502); }
+  await log(p.id, "meeting_booked", { prospect_id: pr[0].id, link: made.link, start: new Date(startMs).toISOString() });
+  const when = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(startMs));
+  return { ok: true, link: made.link, event_url: made.eventUrl, text: await styled(`Here is the link for our call on ${when} (${tz}): ${made.link}`) };
+}
+
 async function pendingConnections() {
   const off = await pausedSlugs();
   const pending = await query(
@@ -1631,6 +1674,12 @@ const UI = {
   async rescore(b) {
     const p = await getProfile(b.slug);
     await setSetting(`score_redo:${p.slug}`, "1");
+    return { ok: true };
+  },
+  book_meeting: bookMeeting,
+  async gcal_disconnect(b) {
+    const p = await getProfile(b.slug);
+    await query("DELETE FROM settings WHERE key=$1", [`gcal:${p.slug}`]);
     return { ok: true };
   },
   image_upload: imageUpload,
