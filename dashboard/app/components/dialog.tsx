@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+// @ts-ignore react-dom ships no types in this project (no @types/react-dom); the module exists at runtime
 import { createRoot } from "react-dom/client";
 
 type Opts = { title: string; message?: string; input?: boolean; placeholder?: string; ok?: string; danger?: boolean };
