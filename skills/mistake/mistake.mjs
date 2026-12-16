@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // mistake: adds controlled spelling errors to TEST text, for QA and typo-handling experiments.
 // Pure and seeded: the same text, options and seed always give the same result.
-// Usage:  node skills/mistake/mistake.mjs [--freq low|medium|high] [--types transposition,omission,duplication,substitution]
+// Usage:  node skills/mistake/mistake.mjs [--every 20|30|40|50|60|70 | --freq low|medium|high] [--types transposition,omission,duplication,substitution]
 //                                          [--seed N] [--lang en] [--compare] [--json] "text"   (or pipe text in with "-")
 import { fileURLToPath } from "node:url";
 
 export const FREQ = { low: 0.08, medium: 0.2, high: 0.4 };
+// "One mistake every N words": a fixed ladder, no in-between values. One error is placed at a random spot inside each window of N words.
+export const EVERY = [20, 30, 40, 50, 60, 70];
 export const TYPES = ["transposition", "omission", "duplication", "substitution"];
 
 // Neighbouring keys on a QWERTY keyboard, for substitution.
@@ -38,7 +40,7 @@ function swapOne(word, type, r) {
 
 /**
  * @param {string} text  explicitly supplied TEST text
- * @param {{frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
+ * @param {{every?: 20|30|40|50|60|70, frequency?: "low"|"medium"|"high", types?: string[], seed?: number, language?: string}} o
  * @returns {{original: string, modified: string, changes: {from: string, to: string, type: string}[], options: object}}
  */
 export function mistake(text, o = {}) {
@@ -47,27 +49,32 @@ export function mistake(text, o = {}) {
   if (!(frequency in FREQ)) throw new Error("frequency must be low, medium or high");
   const bad = types.filter((t) => !TYPES.includes(t));
   if (bad.length) throw new Error(`unknown error type: ${bad.join(", ")}`);
+  const every = o.every == null ? 0 : Number(o.every);
+  if (every && !EVERY.includes(every)) throw new Error(`every must be one of ${EVERY.join(", ")}`);
   const r = rng(seed), p = FREQ[frequency], changes = [];
-  let sentenceStart = true;
+  let sentenceStart = true, wc = 0, win = -1, target = 0, placed = false;
   const modified = String(text).split(CODE).map((part, k) => {
     if (k % 2 === 1) return part; // code is never changed
     return part.split(/(\s+)/).map((tok) => {
       if (/^\s*$/.test(tok)) return tok;
+      const idx = wc++;
+      if (every && Math.floor(idx / every) !== win) { win = Math.floor(idx / every); target = Math.floor(r() * every); placed = false; }
       const start = sentenceStart;
       sentenceStart = /[.!?]["')\]]*$/.test(tok);
       const m = tok.match(/^([("'[]*)([A-Za-z]+)([^A-Za-z]*)$/);
       if (!m || protectedToken(tok)) return tok;
       const [, pre, word, post] = m;
       if (/^[A-Z]/.test(word) && !start) return tok; // a capital in mid-sentence is probably a name
-      if (r() >= p) return tok;
+      if (every ? placed || idx - win * every < target : r() >= p) return tok;
       const type = types[Math.floor(r() * types.length)];
       const to = swapOne(word, type, r);
       if (!to || to === word) return tok;
+      placed = true;
       changes.push({ from: word, to, type });
       return pre + to + post;
     }).join("");
   }).join("");
-  return { original: String(text), modified, changes, options: { frequency, types, seed, language } };
+  return { original: String(text), modified, changes, options: { frequency, every: every || null, types, seed, language } };
 }
 
 /** What the tool prints. Always says the text was changed by the tool, never that a person typed it. */
@@ -78,11 +85,11 @@ export function render(res, { compare = false } = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const a = process.argv.slice(2), val = (f) => { const i = a.indexOf(f); return i >= 0 ? a[i + 1] : undefined; };
-  const flags = new Set(["--freq", "--types", "--seed", "--lang"]);
+  const flags = new Set(["--freq", "--every", "--types", "--seed", "--lang"]);
   const rest = a.filter((x, i) => !x.startsWith("--") && !flags.has(a[i - 1]));
   const read = async () => rest[0] === "-" || !rest.length ? (await new Promise((ok) => { let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => ok(s)); })) : rest.join(" ");
   try {
-    const res = mistake(await read(), { frequency: val("--freq"), types: val("--types")?.split(","), seed: val("--seed") ? Number(val("--seed")) : undefined, language: val("--lang") });
+    const res = mistake(await read(), { frequency: val("--freq"), every: val("--every"), types: val("--types")?.split(","), seed: val("--seed") ? Number(val("--seed")) : undefined, language: val("--lang") });
     console.log(a.includes("--json") ? JSON.stringify(res, null, 2) : render(res, { compare: a.includes("--compare") }));
   } catch (e) { console.error("mistake:", e.message); process.exit(1); }
 }

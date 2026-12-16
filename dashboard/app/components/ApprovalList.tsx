@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { describeItem } from "../../lib/labels";
 import { useAct } from "./act";
 import { Pill, fmtTime } from "./bits";
+import { askConfirm, askText } from "./dialog";
 
 export type QItem = {
   entity: string; id: number; slug: string; label: string; body: string; score?: number | null;
@@ -16,8 +17,8 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
   const blank = item.body.includes("{{");
   const key = { entity: item.entity, id: item.id };
   const copy = async (text: string, tag: string) => { try { await navigator.clipboard.writeText(text); setCopied(tag); setTimeout(() => setCopied(""), 1500); } catch { setCopied("could not copy"); } };
-  const done = () => {
-    if (item.entity === "post") { const link = window.prompt("Paste the link to the post (you can leave this empty)", ""); if (link === null) return; run("mark_posted", { id: item.id, post_url: link }); }
+  const done = async () => {
+    if (item.entity === "post") { const link = await askText("Paste the link to the post", "You can leave this empty.", "https://www.linkedin.com/posts/…", "Save"); if (link === null) return; run("mark_posted", { id: item.id, post_url: link }); }
     else if (item.entity === "profile_version") run("mark_applied", { id: item.id });
     else run("mark_sent", key);
   };
@@ -41,8 +42,8 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
           {item.url && <a className="btn" href={item.url} target="_blank" rel="noreferrer noopener">Open their profile</a>}
           {mode === "approve" ? (
             <>
-              <button className="btn" disabled={busy || !!item.regen} title="The watcher writes a new version and it replaces this text" onClick={() => { const note = window.prompt("Anything to change? For example: shorter, warmer, mention the Pune event. You can leave this empty."); if (note !== null) run("regenerate", { ...key, note }); }}>{item.regen ? "Rewriting…" : "Regenerate"}</button>
-              <button className="btn danger" disabled={busy} onClick={() => { const reason = window.prompt("Why not? (you can leave this empty)"); if (reason !== null) run("reject", { ...key, reason }); }}>Do not use</button>
+              <button className="btn" disabled={busy || !!item.regen} title="The watcher writes a new version and it replaces this text" onClick={async () => { const note = await askText("Rewrite this", "Anything to change? For example: shorter, warmer, mention the Pune event. You can leave this empty.", "Optional note", "Rewrite"); if (note !== null) run("regenerate", { ...key, note }); }}>{item.regen ? "Rewriting…" : "Regenerate"}</button>
+              <button className="btn danger" disabled={busy} onClick={async () => { const reason = await askText("Do not use this", "Why not? You can leave this empty.", "Optional reason", "Do not use"); if (reason !== null) run("reject", { ...key, reason }); }}>Do not use</button>
               <button className="btn primary" disabled={busy || blank} onClick={() => run("approve", key)}>Approve</button>
             </>
           ) : (
@@ -76,7 +77,7 @@ export default function ApprovalList({ pending, ready, names }: { pending: QItem
           </select>
           <span className="desc" style={{ alignSelf: "center" }}>Read the words and who they are for before you decide.</span>
           {view === "pending" && okItems.length > 1 && (
-            <button className="btn primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={async () => { if (!window.confirm(`Approve all ${okItems.length} items?`)) return; for (const i of okItems) await run("approve", { entity: i.entity, id: i.id }); }}>Approve all {okItems.length}</button>
+            <button className="btn primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={async () => { if (!(await askConfirm(`Approve all ${okItems.length} items?`, "Each one is approved as it is written now.", "Approve all"))) return; for (const i of okItems) await run("approve", { entity: i.entity, id: i.id }); }}>Approve all {okItems.length}</button>
           )}
         </div>
         {err && <div className="err">{err}</div>}

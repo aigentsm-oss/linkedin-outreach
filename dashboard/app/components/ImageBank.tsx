@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { callUi, useAct } from "./act";
 import { Pill } from "./bits";
+import { askConfirm } from "./dialog";
 
 type Img = { id: number; name: string; bytes: number; used_at: string | null };
 
@@ -56,7 +57,7 @@ export default function ImageBank({ slug, name, images }: { slug: string; name: 
               <img src={`/api/images/${i.id}`} alt={i.name} style={{ width: "100%", height: 96, objectFit: "cover", borderRadius: 8 }} />
               <div className="sub" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                 <span>{i.used_at ? "Used" : "Unused"}</span>
-                <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm("Remove this picture from the bank?")) run("image_delete", { id: i.id }); }}>Remove</button>
+                <button type="button" className="btn" disabled={busy} onClick={async () => { if (await askConfirm("Remove this picture?", "It leaves the bank for good and will not be used in a post.", "Remove", true)) run("image_delete", { id: i.id }); }}>Remove</button>
               </div>
             </div>
           ))}

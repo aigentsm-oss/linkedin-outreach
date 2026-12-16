@@ -73,6 +73,18 @@ a:hover{text-decoration:underline}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.primary:hover{background:#2949bf}
 .btn.danger{color:var(--red)}
+.btn.danger:hover{background:var(--redbg)}
+
+/* centred pop-up that replaces the browser's own confirm and prompt boxes */
+.dlg-back{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(23,32,51,.38);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:dlgfade .12s ease-out}
+.dlg{width:100%;max-width:400px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 24px 60px #17203340;animation:dlgpop .14s ease-out}
+.dlg-title{font-size:15px;font-weight:700;color:var(--text);margin-bottom:6px}
+.dlg-msg{font-size:12px;line-height:1.55;color:#687386;margin-bottom:14px}
+.dlg .field{margin-bottom:4px}
+.dlg-row{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.dlg-row .btn{padding:9px 16px}
+@keyframes dlgfade{from{opacity:0}to{opacity:1}}
+@keyframes dlgpop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
 .pill{display:inline-flex;align-items:center;gap:5px;border-radius:20px;padding:4px 8px;font-size:10px;background:#f0f2f6;color:#687386;white-space:nowrap}
 .pill.green{background:var(--greenbg);color:var(--green)}
 .pill.amber{background:var(--amberbg);color:var(--amber)}

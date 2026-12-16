@@ -77,3 +77,14 @@ test("example 13: comparison output is labelled as synthetic, never as human typ
   assert.match(out, new RegExp(`CHANGES \\(${r.changes.length}\\)`));
   assert.equal(render(r), r.modified);
 });
+
+test("words per mistake: one error in each window of N words, only the fixed steps are allowed", () => {
+  const words = Array.from({ length: 120 }, (_, i) => ["Please", "review", "contracts", "tomorrow", "carefully", "before", "signing"][i % 7]).join(" ");
+  for (const n of [20, 30, 40, 60]) {
+    const r = mistake(words, { every: n, seed: 3 });
+    assert.ok(r.changes.length >= Math.floor(120 / n) - 1 && r.changes.length <= Math.ceil(120 / n), `every ${n}: ${r.changes.length}`);
+  }
+  assert.ok(mistake(words, { every: 20, seed: 1 }).changes.length > mistake(words, { every: 60, seed: 1 }).changes.length);
+  assert.equal(mistake(words, { every: 20, seed: 4 }).modified, mistake(words, { every: 20, seed: 4 }).modified);
+  assert.throws(() => mistake("hello there", { every: 25 }), /every must be one of/);
+});
