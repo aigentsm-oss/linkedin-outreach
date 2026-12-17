@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import TipBubble from "./TipBubble";
 
 export const initials = (name?: string) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 
@@ -12,7 +13,7 @@ export function Pill({ tone = "", children }: { tone?: "" | "green" | "amber" | 
 
 /** A small ? that shows its text on hover or keyboard focus. Keeps long explanations out of the page. */
 export function Tip({ text }: { text: string }) {
-  return <span className="tip" tabIndex={0} role="note" aria-label={text} data-tip={text}>?</span>;
+  return <TipBubble text={text} />;
 }
 
 export function Metric({ label, value, foot }: { label: string; value: ReactNode; foot?: ReactNode }) {

@@ -995,6 +995,13 @@ test("google sign-in: the owner asks, the watcher gets a signed link in the prof
   assert.equal((await gcalStatus("gg")).pending, false);
   await U("gcal_connect", { slug: "gg" });
   assert.equal((await gcalStatus("gg")).pending, true);
+  const ask1 = (await F("pending_connections", {})).pending.find((c) => c.provider === "google").ask;
+  await new Promise((r) => setTimeout(r, 5));
+  await U("gcal_connect", { slug: "gg" }); // window closed: a second click is a new ask, so the watcher opens another window
+  assert.notEqual((await F("pending_connections", {})).pending.find((c) => c.provider === "google").ask, ask1);
+  await U("gcal_cancel", { slug: "gg" });
+  assert.equal((await gcalStatus("gg")).pending, false);
+  await U("gcal_connect", { slug: "gg" });
   assert.ok((await F("pending_connections", {})).pending.some((c) => c.slug === "gg" && c.provider === "google"));
   const { url } = await F("gcal_link", { slug: "gg", origin: "https://orbit.example" });
   assert.ok(url.startsWith("https://accounts.google.com/") && url.includes(encodeURIComponent("https://orbit.example/api/google/callback")));

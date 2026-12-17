@@ -26,9 +26,10 @@ export default function GoogleCalendarCard({ slug, name, status }: { slug: strin
           : `${name} signs in with their own Google account once. After that, "Book meeting" in a conversation puts the call on their calendar with a Google Meet link.`}
       </div>
       {!status.configured ? <div className="err">Google is not set up on the server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</div> : null}
-      {status.pending ? <div className="sub" style={{ marginBottom: 10 }}>A window for {name} opens on its own. Sign in to Google there and allow the calendar. This turns to Connected by itself. If no window opens, <a href={`/api/google/start?slug=${slug}`}>sign in in this browser instead</a>.</div> : null}
+      {status.pending ? <div className="sub" style={{ marginBottom: 10 }}>A window for {name} opens on its own. Sign in to Google there and allow the calendar. This turns to Connected by itself. Closed the window? Click "Open the sign-in window again", as many times as you need. If no window opens, <a href={`/api/google/start?slug=${slug}`}>sign in in this browser instead</a>.</div> : null}
       <div className="toolbar" style={{ margin: 0 }}>
-        {status.configured ? <button className="btn primary" disabled={busy || status.pending} onClick={() => run("gcal_connect", { slug })}>{status.pending ? "Waiting for sign-in..." : status.connected ? "Connect a different Google account" : "Connect Google Calendar"}</button> : null}
+        {status.configured ? <button className="btn primary" disabled={busy} onClick={() => run("gcal_connect", { slug })}>{status.pending ? "Open the sign-in window again" : status.connected ? "Connect a different Google account" : "Connect Google Calendar"}</button> : null}
+        {status.pending ? <button className="btn" disabled={busy} onClick={() => run("gcal_cancel", { slug })}>Stop waiting</button> : null}
         {status.connected ? <button className="btn" disabled={busy} onClick={async () => { if (await askConfirm(`Disconnect ${name}'s Google Calendar?`, "Meetings already booked stay on the calendar.", "Disconnect", true)) run("gcal_disconnect", { slug }); }}>Disconnect</button> : null}
       </div>
       {err ? <div className="err">{err}</div> : null}

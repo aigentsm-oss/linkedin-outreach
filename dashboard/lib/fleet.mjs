@@ -1048,7 +1048,8 @@ export async function gcalSave(slug, refreshToken, email) {
 async function gcalRequest(slug) {
   const p = await getProfile(slug);
   if (!gcal.configured()) throw new FleetError("Google is not set up on the server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)", 409);
-  await setSetting(`gcal_pending:${p.slug}`, "1");
+  // The value changes on every click, so the watcher knows a new window is wanted even when an old ask is still open.
+  await setSetting(`gcal_pending:${p.slug}`, String(Date.now()));
   await log(p.id, "gcal_requested", {});
 }
 
@@ -1105,7 +1106,7 @@ async function pendingConnections() {
   );
   // Google sign-in asks (provider 'google') ride in the same list; the watcher opens the profile's browser at Google's page for them.
   const goog = await query(
-    `SELECT p.slug, p.name, 'google' AS provider FROM settings s JOIN profiles p ON 'gcal_pending:' || p.slug = s.key
+    `SELECT p.slug, p.name, 'google' AS provider, s.value AS ask FROM settings s JOIN profiles p ON 'gcal_pending:' || p.slug = s.key
       WHERE s.set_at > now() - interval '15 minutes' ORDER BY s.set_at`);
   return { pending: [...pending, ...goog].filter((r) => !off.has(r.slug)) };
 }
@@ -1842,6 +1843,11 @@ const UI = {
     return { ok: true };
   },
   book_meeting: bookMeeting,
+  async gcal_cancel(b) {
+    const p = await getProfile(b.slug);
+    await query("DELETE FROM settings WHERE key=$1", [`gcal_pending:${p.slug}`]);
+    return { ok: true };
+  },
   async gcal_connect(b) {
     await gcalRequest(b.slug);
     return { ok: true, status: "pending" };

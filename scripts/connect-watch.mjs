@@ -284,6 +284,7 @@ async function main() {
   };
   const tabs = async (port) => { try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === "page").map((t) => t.url); } catch { return null; } };
   const open = new Map(); // "slug|provider" -> started at
+  const asked = new Map(); // "slug|google" -> the dashboard's ask id we last opened a window for
   const cooldown = new Map(); // "scan:slug" or "score:slug" -> time before which a failed scan is not retried
   let scanning = "", round = 0;
   const wiped = new Set(); // slugs whose browser was already reset in this run
@@ -295,7 +296,8 @@ async function main() {
         const key = c.slug + "|" + c.provider, port = portFor(c.slug);
         if (c.provider === "google") {
           // Google sign-in: the same per-profile browser window as LinkedIn, opened at Google's page. The dashboard marks it done when Google answers; nothing to detect here.
-          if (!open.has(key)) {
+          if (!open.has(key) || asked.get(key) !== c.ask) { // a new click on Connect (new ask) opens a new window, even if the old one was closed
+            asked.set(key, c.ask);
             const { url } = await api("gcal_link", { slug: c.slug, origin: base }).catch((e) => { console.error(`Google link for ${c.name}: ${e.message}`); return {}; });
             if (!url) continue;
             const dir = join(ROOT, ".fleet-work", "browser", c.slug);
