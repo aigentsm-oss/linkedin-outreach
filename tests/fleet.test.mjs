@@ -994,6 +994,10 @@ test("google sign-in: the owner asks, the watcher gets a signed link in the prof
   await mkProfile("gg", "GG", ["x"]);
   assert.equal((await gcalStatus("gg")).pending, false);
   await U("gcal_connect", { slug: "gg" });
+  await F("gcal_closed", { slug: "gg" }); // the watcher saw the Google tab closed
+  assert.equal((await gcalStatus("gg")).pending, false);
+  assert.ok(!(await F("pending_connections", {})).pending.some((c) => c.provider === "google"));
+  await U("gcal_connect", { slug: "gg" });
   assert.equal((await gcalStatus("gg")).pending, true);
   const ask1 = (await F("pending_connections", {})).pending.find((c) => c.provider === "google").ask;
   await new Promise((r) => setTimeout(r, 5));

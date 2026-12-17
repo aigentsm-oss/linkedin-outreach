@@ -1651,6 +1651,12 @@ const FLEET = {
   card_save: cardSave,
   pending_connections: pendingConnections,
   gcal_link: gcalLink,
+  // Worker door: the owner closed the Google sign-in tab, so the ask ends and the card goes back to "Connect".
+  async gcal_closed(b) {
+    const p = await getProfile(b.slug);
+    await query("DELETE FROM settings WHERE key=$1", [`gcal_pending:${p.slug}`]);
+    return { ok: true };
+  },
   scan_queue: scanQueue,
   score_queue: scoreQueue,
   connected_accounts: connectedAccounts,

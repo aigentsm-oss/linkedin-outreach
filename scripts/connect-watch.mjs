@@ -285,6 +285,8 @@ async function main() {
   const tabs = async (port) => { try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === "page").map((t) => t.url); } catch { return null; } };
   const open = new Map(); // "slug|provider" -> started at
   const asked = new Map(); // "slug|google" -> the dashboard's ask id we last opened a window for
+  const gtab = new Map(); // "slug|google" -> { seen: a Google tab was seen, gone: checks in a row without one }
+  let hot = false; // a Google ask is open: look every second so the dashboard feels instant
   const cooldown = new Map(); // "scan:slug" or "score:slug" -> time before which a failed scan is not retried
   let scanning = "", round = 0;
   const wiped = new Set(); // slugs whose browser was already reset in this run
@@ -292,6 +294,7 @@ async function main() {
   for (;;) {
     try {
       const { pending } = await api("pending_connections");
+      hot = pending.some((c) => c.provider === "google");
       for (const c of pending) {
         const key = c.slug + "|" + c.provider, port = portFor(c.slug);
         if (c.provider === "google") {
@@ -304,7 +307,19 @@ async function main() {
             mkdirSync(dir, { recursive: true });
             spawn(chrome, [`--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, "--no-first-run", "--new-window", url], { detached: true, stdio: "ignore" }).unref();
             open.set(key, Date.now());
+            gtab.set(key, { seen: false, gone: 0 });
             console.log(`Opened a Google sign-in window for ${c.name}. Sign in there and allow the calendar.`);
+            continue;
+          }
+          // Closed the Google tab (or it never showed up): tell the dashboard so the card goes back to "Connect Google Calendar".
+          const g = gtab.get(key) || { seen: false, gone: 0 }, urls = await tabs(port);
+          const mine = !!urls && urls.some((u) => u.startsWith("https://accounts.google.com/") || u.startsWith(base + "/api/google/"));
+          if (mine) { g.seen = true; g.gone = 0; } else if (urls) g.gone++;
+          gtab.set(key, g);
+          if ((g.seen && g.gone >= 2) || (!g.seen && Date.now() - open.get(key) > 60_000)) {
+            await api("gcal_closed", { slug: c.slug }).catch(() => {});
+            open.delete(key); gtab.delete(key);
+            console.log(`Google sign-in window closed for ${c.name}. Back to Connect.`);
           }
           continue;
         }
@@ -417,7 +432,7 @@ async function main() {
         }
       }
     } catch (e) { console.error("Watch error:", e.message); }
-    await new Promise((r) => setTimeout(r, 4000));
+    await new Promise((r) => setTimeout(r, hot ? 1000 : 4000));
   }
 }
 
