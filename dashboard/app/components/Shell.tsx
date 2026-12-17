@@ -94,7 +94,7 @@ export default function Shell({ pending, replies, profiles, owner, notes, childr
         <div className="navlabel">MANAGE</div>
         {MANAGE.map(link)}
 
-        <div className="userbox" title={owner || "Workspace owner"}><div className="avatar">{owner ? initials(owner) : "YO"}</div><div className="usercopy"><b>{owner || "You"}</b><small>Workspace owner</small></div></div>
+        <div className="userbox" title={owner || "Workspace owner"}><div className="avatar">{owner ? initials(owner) : "YO"}</div><div className="usercopy"><b>{owner || "You"}</b><small>Workspace owner</small></div><button className="btn" style={{ marginLeft: "auto" }} onClick={async () => { await fetch("/api/logout", { method: "POST" }); window.location.href = "/login"; }}>Log out</button></div>
       </aside>
       {mobile && <div className="scrim" onClick={() => setMobile(false)} />}
 
