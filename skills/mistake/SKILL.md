@@ -5,7 +5,7 @@ description: >-
   supplied TEST text, for QA and typo-handling experiments such as spell-checkers,
   search tolerance and parsers. Use when the user says "/mistake", "add typos to this
   test text", "make a typo version", or wants misspelled synthetic data. It is a text
-  transformer, not a writing assistant, and it is never used on real messages.
+  transformer, not a writing assistant, and inside the fleet it runs only on the dashboard side, when the owner turns it on.
 ---
 
 # mistake
@@ -46,10 +46,12 @@ Text can also be piped in with `-`. Defaults: `--freq medium`, all four types, `
 
 ## Boundaries (read before every use)
 
-- Apply it **only to text the user explicitly supplies as test text, or to synthetic test data**.
-- **Do not** use it silently on real customer communications, LinkedIn outreach, or any message meant to be sent to a person. If the text looks like a real message to send, stop and ask whether it is test data.
-- **Never say or imply the modified text was typed by a person.** Always show it as "synthetic typos added by the mistake tool" (the `--compare` output already does).
-- This skill is not connected to the fleet's drafting or sending. Do not add it to any outreach step.
+- **By hand (`/mistake`):** only on text the user supplies as test text. If it looks like a real message to send, stop and ask.
+- **Inside the fleet:** the dashboard (never a skill, never Claude) runs this engine in `queueDraft` (`dashboard/lib/fleet.mjs`, function `typoed`) when the owner has turned it on. Settings > Occasional typos: a master switch plus one switch each for connection notes, first messages and follow-ups. Default is off. Only the signed-in owner can change it (`set_typos` exists on the dashboard door only; every change is logged as `typo_setting_changed`).
+- **Never applied to:** prospect replies, posts, profile text, comments, any "no" or stop message, or text about price, legal terms or payment. Names (prospect, company, sender), links, emails, numbers and `{{blanks}}` are protected; if anything protected would change, the original text is used.
+- A message the engine touched follows the normal approval mode: Automatic approves it, Manual waits for the owner. The approval card shows the final text, the list of changes and the original.
+- Skills write clean text. Do not add typos yourself and do not call this tool from an outreach skill.
+- **Never say or imply the modified text was typed by a person** in anything the tool prints (the `--compare` output already says so).
 
 ## Examples
 
@@ -65,7 +67,7 @@ Exact output depends on the seed; run it to see yours. Protected text stays exac
 
 ## Tests
 
-`tests/mistake.test.mjs` covers each error type, frequency, the protected-text rules, the seed, language and the output labels. Run `cd dashboard && npm test`.
+`tests/mistake.test.mjs` covers the engine; `tests/typo-integration.test.mjs` covers the owner switch and the message workflows. Run `cd dashboard && npm test`.
 
 ## Add it to your Claude Code setup
 

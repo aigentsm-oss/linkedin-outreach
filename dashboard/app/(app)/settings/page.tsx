@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
-import { autoApproveOn, followupMode, houseRules, matchCheckOn, overlapCheck, ownerLimits, ownerProfiles, repliesOn, workspaceInfo } from "../../../lib/fleet.mjs";
+import { autoApproveOn, followupMode, houseRules, matchCheckOn, overlapCheck, ownerLimits, typoSettings, ownerProfiles, repliesOn, workspaceInfo } from "../../../lib/fleet.mjs";
 import HouseRules from "../../components/HouseRules";
 import ReplyWriter from "../../components/ReplyWriter";
 import { Pill, SectionHead, Tip } from "../../components/bits";
@@ -8,7 +8,8 @@ import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
 import MatchCheckToggle from "../../components/MatchCheckToggle";
 import OwnerControls from "../../components/OwnerControls";
-import MistakeLab from "../../components/MistakeLab";
+import Tabs from "../../components/Tabs";
+import TypoSettings from "../../components/TypoSettings";
 import ReplyModeToggle from "../../components/ReplyModeToggle";
 import LowercaseToggle from "../../components/LowercaseToggle";
 import WorkspaceCard from "../../components/WorkspaceCard";
@@ -17,12 +18,14 @@ export const dynamic = "force-dynamic";
 
 export default async function Settings() {
   requireSession();
-  const [auto, fup, match, overlap, limits, senders, replies, info, rules]: [boolean, "manual" | "auto", boolean, any, any, any[], boolean, { name: string; city: string }, string] =
-    await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck(), ownerLimits(), ownerProfiles(), repliesOn(), workspaceInfo(), houseRules()]);
+  const [auto, fup, match, overlap, limits, senders, replies, info, rules, typos]: [boolean, "manual" | "auto", boolean, any, any, any[], boolean, { name: string; city: string }, string, any] =
+    await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck(), ownerLimits(), ownerProfiles(), repliesOn(), workspaceInfo(), houseRules(), typoSettings()]);
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
       <SectionHead desc="Settings for the whole workspace. Each profile has its own settings on its page." />
+      <Tabs tabs={[
+        { name: "Workspace", node: <>
       <WorkspaceCard info={info} />
       <div className="card" style={{ marginBottom: 15 }}>
         <div className="cardtitle">How much the machine does on its own</div>
@@ -54,9 +57,11 @@ export default async function Settings() {
           <Pill tone={clean ? "green" : "red"}>{clean ? "All clear" : "Problem"}</Pill>
         </div>
       </div>
-      <OwnerControls limits={limits} />
-      <HouseRules rules={rules} />
-      <MistakeLab />
+</> },
+        { name: "Limits", node: <OwnerControls limits={limits} /> },
+        { name: "House rules", node: <HouseRules rules={rules} /> },
+        { name: "Typos", node: <TypoSettings t={typos} /> },
+        { name: "Profiles", node: <>
       <div className="card">
         <div className="cardtitle">Each profile<Tip text="Requests a day, posts a week, the score needed to start, and reading BNI Connect are set per profile, on that profile's page." /></div>
         {senders.map((s) => (
@@ -66,6 +71,8 @@ export default async function Settings() {
           </Link>
         ))}
       </div>
+</> },
+      ]} />
     </>
   );
 }

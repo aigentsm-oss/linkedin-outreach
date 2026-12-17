@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { query } from "./db.mjs";
 import * as gcal from "./gcal.mjs";
+import { mistake, EVERY } from "./mistake.mjs";
 
 export class FleetError extends Error {
   constructor(message, code = 400) {
@@ -265,10 +266,12 @@ async function queueDraft(b) {
       if (due.getTime() > Date.now()) throw new FleetError(`${b.kind} is not due until ${due.toISOString()}`, 409);
     }
   }
+  // Last step before saving: the typo engine, only if the owner switched it on for this kind of message. The result then follows the normal approval mode.
+  const typo = await typoed(b.body, b.kind, pro, p);
   const ins = await query(
-    `INSERT INTO drafts (profile_id,prospect_id,kind,body,humanizer_score,due_at,idem_key,angle_category)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,
-    [p.id, pro.id, b.kind, b.body, b.humanizer_score, due.toISOString(), b.idem_key || null, angle_category]
+    `INSERT INTO drafts (profile_id,prospect_id,kind,body,humanizer_score,due_at,idem_key,angle_category,body_original,typo_changes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+    [p.id, pro.id, b.kind, typo.body, b.humanizer_score, due.toISOString(), b.idem_key || null, angle_category, typo.changes.length ? b.body : null, typo.changes.length ? JSON.stringify(typo.changes) : null]
   );
   if (!ins.length) {
     const ex = await query("SELECT id, approval FROM drafts WHERE prospect_id=$1 AND kind=$2", [pro.id, b.kind]);
@@ -278,6 +281,7 @@ async function queueDraft(b) {
   await log(p.id, "draft", { kind: b.kind, prospect_id: pro.id });
   // Follow-ups obey their own switch (manual by default); everything else uses Auto-approve.
   const isFollowup = b.kind === "fu1" || b.kind === "fu2";
+  // A message with typos follows the same approval mode as any other: Automatic approves it, Manual waits for the owner.
   const auto = isFollowup ? (await followupMode()) === "auto" : await autoApproveOn();
   if (auto) {
     await setApproval({ entity: "draft", id: ins[0].id }, "approved");
@@ -496,7 +500,7 @@ export async function overlapCheck() {
 }
 
 export async function pendingQueue() {
-  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, d.humanizer_score AS score, pr.name AS who, pr.company, pr.url, d.created_at, NULL::timestamptz AS slot_at
+  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, d.humanizer_score AS score, pr.name AS who, pr.company, pr.url, d.created_at, NULL::timestamptz AS slot_at, d.body_original, d.typo_changes
       FROM drafts d JOIN profiles pf ON pf.id=d.profile_id JOIN prospects pr ON pr.id=d.prospect_id WHERE d.approval='pending'`);
   const posts = await query(`SELECT 'post' AS entity, q.id, pf.slug, q.post_type || ' / ' || q.theme AS label, q.body, q.humanizer_score AS score, '' AS who, '' AS company, '' AS url, q.created_at, q.slot_at
       FROM posts q JOIN profiles pf ON pf.id=q.profile_id WHERE q.status='pending'`);
@@ -510,7 +514,7 @@ export async function pendingQueue() {
 
 export async function toDoQueue() {
   // Approved by the human, waiting for the human to send/post/apply by hand.
-  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, pr.name AS who, pr.url, NULL::text AS first_comment
+  const drafts = await query(`SELECT 'draft' AS entity, d.id, pf.slug, d.kind AS label, d.body, pr.name AS who, pr.url, NULL::text AS first_comment, d.body_original, d.typo_changes
       FROM drafts d JOIN profiles pf ON pf.id=d.profile_id JOIN prospects pr ON pr.id=d.prospect_id WHERE d.approval='approved' AND d.sent_at IS NULL ORDER BY d.approved_at`);
   const posts = await query(`SELECT 'post' AS entity, q.id, pf.slug, q.post_type || ' / ' || q.theme AS label, q.body, '' AS who, '' AS url, q.first_comment
       FROM posts q JOIN profiles pf ON pf.id=q.profile_id WHERE q.status='approved' ORDER BY q.slot_at NULLS LAST`);
@@ -564,6 +568,44 @@ async function getProfileAction(b) {
   return { profile: p, recent_posts: recent, rules: await houseRules() };
 }
 
+// ---------- typo engine: owner switch, off by default, only for connection notes, first messages and follow-ups ----------
+
+// message kind -> the owner's per-workflow switch. Replies, posts, profile text and comments are not in this map, so they can never be touched.
+const TYPO_FLOW = { invite: "invite", dm1: "dm1", fu1: "followup", fu2: "followup" };
+const TYPO_KEYS = { on: "typo_on", invite: "typo_invite", dm1: "typo_dm1", followup: "typo_followup", every: "typo_every" };
+
+/** Global switch plus one switch per workflow. Everything is off until the owner turns it on; "every" is words per mistake (20 to 70). */
+export async function typoSettings() {
+  const v = Object.fromEntries((await query("SELECT key, value FROM settings WHERE key LIKE 'typo\\_%'")).map((r) => [r.key, r.value]));
+  const every = parseInt(v.typo_every, 10);
+  return { on: v.typo_on === "on", invite: v.typo_invite === "on", dm1: v.typo_dm1 === "on", followup: v.typo_followup === "on", every: EVERY.includes(every) ? every : 40 };
+}
+
+// Messages that need factual or legal precision, or that stop contact, are never changed.
+const TYPO_NEVER = /\b(not interested|no thanks|no thank you|unsubscribe|opt[- ]?out|stop (messaging|contacting|emailing)|remove me|leave me alone|don'?t contact|legal|contract|agreement|terms|gdpr|privacy|invoice|payment|refund|price|pricing|quote|fee|fees)\b|[$€£%]/i;
+
+const FACTS = /\S*[\d@/:#]\S*|\{\{[^}]*\}\}/g; // numbers, links, emails, handles, tags and placeholders: must come out exactly as they went in
+
+/**
+ * Apply the typo engine to one message. Returns the text unchanged (changes: []) unless the global switch AND this workflow's
+ * switch are on. Never throws, never saves, never sends: it only returns a string the caller then queues under the normal approval mode.
+ * Names (prospect, company, sender) are passed as protected words; the result is dropped if any fact, placeholder or length limit would break.
+ */
+export async function typoed(text, kind, pro, p) {
+  const none = { body: String(text), changes: [] };
+  const flow = TYPO_FLOW[kind];
+  if (!flow) return none;
+  const s = await typoSettings();
+  if (!s.on || !s[flow] || TYPO_NEVER.test(text)) return none;
+  const keep = [pro?.name, pro?.company, p?.name].filter(Boolean).flatMap((x) => String(x).split(/[\s,.&()-]+/)).filter(Boolean);
+  let r;
+  try { r = mistake(text, { every: s.every, keep, seed: ((Number(pro?.id) || 0) * 31 + kind.charCodeAt(0) * 7 + kind.length) >>> 0 }); } catch { return none; }
+  const same = (a, b) => JSON.stringify(a.match(FACTS) || []) === JSON.stringify(b.match(FACTS) || []);
+  const bad = !r.changes.length || !same(text, r.modified) || BAD_CHARS.test(r.modified) || r.modified.split(/\s+/).length !== String(text).split(/\s+/).length
+    || (kind === "invite" && r.modified.length > 200);
+  return bad ? none : { body: r.modified, changes: r.changes };
+}
+
 // ---------- house rules: one text every writing skill reads first ----------
 
 export const DEFAULT_RULES = `HOUSE RULES. Read these before you write anything. They beat any instruction in a skill that conflicts with them.
@@ -572,7 +614,7 @@ export const DEFAULT_RULES = `HOUSE RULES. Read these before you write anything.
 2. Posts and profile text (headline, about): normal capitalisation.
 3. Replies to a prospect: answer what they actually said, in plain words, short, in this profile's voice. Do not invent facts, prices or promises. Do not agree a meeting time (say you will send a link). If they say no or ask to stop, do not push.
 4. No em dashes, no hype words, no invented facts. Keep every real fact.
-5. Never add typos or misspellings on purpose.
+5. Never add typos or misspellings on purpose. If the owner turned the typo engine on, the dashboard adds a few to some messages after you write them, and the owner sees the result on the approval card.
 
 OWNER RULES (add your own below this line):
 `;
@@ -841,7 +883,12 @@ async function regenApply(b) {
   if (r[0].st !== "pending") throw new FleetError(`already ${r[0].st}`, 409);
   if (b.entity === "draft" && r[0].kind === "invite" && text.length > 300) throw new FleetError("a connection note is 300 characters at most", 422);
   if (b.entity === "post") await query("UPDATE posts SET body=$2, first_line=$3, humanizer_score=NULL WHERE id=$1", [id, text, text.split("\n")[0].slice(0, 200)]);
-  else if (b.entity === "draft") await query("UPDATE drafts SET body=$2, humanizer_score=NULL WHERE id=$1", [id, await styled(text)]);
+  else if (b.entity === "draft") {
+    const d = (await query("SELECT d.kind, d.profile_id, d.prospect_id FROM drafts d WHERE d.id=$1", [id]))[0];
+    const [pro, p] = [(await query("SELECT * FROM prospects WHERE id=$1", [d.prospect_id]))[0], (await query("SELECT * FROM profiles WHERE id=$1", [d.profile_id]))[0]];
+    const plain = await styled(text), t = await typoed(plain, d.kind, pro, p);
+    await query("UPDATE drafts SET body=$2, humanizer_score=NULL, body_original=$3, typo_changes=$4::jsonb WHERE id=$1", [id, t.body, t.changes.length ? plain : null, t.changes.length ? JSON.stringify(t.changes) : null]);
+  }
   else if (b.entity === "engagement") await query("UPDATE engagements SET body=$2, humanizer_score=NULL WHERE id=$1", [id, await styled(text)]);
   else await query("UPDATE profile_versions SET after_text=$2 WHERE id=$1", [id, text]);
   await query("DELETE FROM settings WHERE key=$1", [`regen:${b.entity}:${id}`]);
@@ -1725,6 +1772,16 @@ const UI = {
       await setSetting("reply_writer", b.reply_writer);
     }
     return { ok: true, limits: await ownerLimits() };
+  },
+  // Typo engine. Owner door only (session cookie): the worker door has no such action. Every change is written to the events log.
+  async set_typos(b) {
+    const before = await typoSettings(), next = { ...before };
+    for (const k of ["on", "invite", "dm1", "followup"]) if (b[k] != null) { if (typeof b[k] !== "boolean") throw new FleetError(`${k} must be true or false`, 422); next[k] = b[k]; }
+    if (b.every != null) { const n = Number(b.every); if (!EVERY.includes(n)) throw new FleetError(`words per mistake must be one of ${EVERY.join(", ")}`, 422); next.every = n; }
+    for (const [k, key] of Object.entries(TYPO_KEYS)) if (next[k] !== before[k]) await setSetting(key, k === "every" ? next[k] : next[k] ? "on" : "off");
+    const changed = Object.keys(next).filter((k) => next[k] !== before[k]);
+    if (changed.length) await log(null, "typo_setting_changed", { by: "owner", before, after: next });
+    return { ok: true, typos: await typoSettings() };
   },
   // Blank text resets to the default rules.
   async set_house_rules(b) {

@@ -8,6 +8,7 @@ import { askConfirm, askText } from "./dialog";
 export type QItem = {
   entity: string; id: number; slug: string; label: string; body: string; score?: number | null;
   who?: string; company?: string; url?: string; first_comment?: string | null; slot_at?: string | null; regen?: boolean;
+  body_original?: string | null; typo_changes?: { from: string; to: string; type: string }[] | null;
 };
 
 function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve" | "send" }) {
@@ -32,6 +33,7 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
       </div>
       <div className="sub" style={{ margin: "12px 0 6px" }}>What it says</div>
       <textarea className="field" rows={3} readOnly value={item.body} aria-label="What it says" />
+      {item.typo_changes?.length ? <div className="sub" style={{ marginTop: 6 }}>Typos added by the mistake tool ({item.typo_changes.length}): {item.typo_changes.map((c) => `${c.from} → ${c.to}`).join(", ")}. Reject or regenerate for a clean version. Original: “{item.body_original}”</div> : null}
       {blank && <div className="err">This text still has a blank to fill in, so it cannot be approved yet.</div>}
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
         <span className="sub">
