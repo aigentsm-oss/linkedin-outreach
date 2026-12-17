@@ -37,7 +37,7 @@ export default async function Approvals() {
           </div>
           <div>
             <div className="name">The rules</div>
-            <div className="sub" style={{ marginTop: 8, lineHeight: 1.7 }}>Only approved items can go out. Anything with a blank still to fill in cannot be approved. A person who replied or was stopped never gets another message. Replies to people are always written by you.</div>
+            <div className="sub" style={{ marginTop: 8, lineHeight: 1.7 }}>Only approved items can go out. Anything with a blank still to fill in cannot be approved. A person who replied or was stopped never gets another message. Replies to people follow the reply writer setting.</div>
           </div>
         </div>
       </div>

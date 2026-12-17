@@ -987,3 +987,32 @@ test("house rules: default text, owner can replace it, blank resets, worker door
   await U("set_house_rules", { rules: "   " });
   assert.equal((await F("house_rules", {})).rules, DEFAULT_RULES, "blank goes back to the default");
 });
+
+test("reply writer: off by default; draft waits for the owner; auto sends, except a no or a meeting ask; machine text is checked like the owner's", async () => {
+  await mkProfile("rw", "RW", ["x"]); await load(4);
+  const got = (await F("claim", { slug: "rw", n: 3 })).claimed;
+  const say = (p, t) => F("record_reply", { prospect_id: p.id, inbound: t });
+  await say(got[0], "Sounds good, what does it cost?");
+  assert.deepEqual((await F("reply_draft_queue", {})).reply_draft, [], "off: nothing is queued");
+  await assert.rejects(() => F("reply_draft", { slug: "rw", id: 1, body: "hi" }), /writer is off/);
+
+  await U("set_limits", { reply_writer: "draft" });
+  const q = (await F("reply_draft_queue", {})).reply_draft;
+  assert.equal(q.length, 1); assert.equal(q[0].inbound_text, "Sounds good, what does it cost?");
+  await assert.rejects(() => F("reply_draft", { slug: "rw", id: q[0].id, body: "  " }), /Write your reply/);
+  await assert.rejects(() => F("reply_draft", { slug: "rw", id: q[0].id, body: "Hi {{name}}" }), /placeholder/);
+  assert.equal((await F("reply_draft", { slug: "rw", id: q[0].id, body: "it depends on scope. want a quick call?" })).status, "awaiting_human");
+  assert.equal((await F("reply_draft_queue", {})).reply_draft.length, 0, "drafted: not queued again");
+  assert.equal((await F("due_replies", { slug: "rw" })).due.length, 0, "draft mode never sends by itself");
+  await U("reply_save", { id: q[0].id, body: "it depends on scope. want a quick call?" });
+  assert.equal((await F("due_replies", { slug: "rw" })).due.length, 1, "after the owner saves, it is ready");
+
+  await U("set_limits", { reply_writer: "auto" });
+  await say(got[1], "Yes please, send me the details");
+  const a = (await F("reply_draft_queue", {})).reply_draft.find((r) => r.prospect_id === got[1].id);
+  assert.equal((await F("reply_draft", { slug: "rw", id: a.id, body: "sure, sending them over now." })).status, "ready");
+  await say(got[2], "Not interested, please stop messaging me");
+  const n = (await F("reply_draft_queue", {})).reply_draft.find((r) => r.prospect_id === got[2].id);
+  assert.equal((await F("reply_draft", { slug: "rw", id: n.id, body: "understood, thanks for telling me." })).status, "awaiting_human", "a no always waits for the owner");
+  await assert.rejects(() => U("set_limits", { reply_writer: "sometimes" }), /off, draft or auto/);
+});

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
 import { autoApproveOn, followupMode, houseRules, matchCheckOn, overlapCheck, ownerLimits, ownerProfiles, repliesOn, workspaceInfo } from "../../../lib/fleet.mjs";
 import HouseRules from "../../components/HouseRules";
+import ReplyWriter from "../../components/ReplyWriter";
 import { Pill, SectionHead, Tip } from "../../components/bits";
 import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
@@ -35,6 +36,10 @@ export default async function Settings() {
         </div>
         <div className="listrow">
           <div className="grow"><ReplyModeToggle auto={replies} /></div>
+        </div>
+        <div className="listrow">
+          <div className="grow"><div className="name">Reply writer: {limits.reply_writer === "off" ? "off" : limits.reply_writer === "draft" ? "draft" : "auto"}</div><div className="sub">Who answers when a prospect writes back. Sending still follows the Replies switch above.</div></div>
+          <ReplyWriter mode={limits.reply_writer} />
         </div>
         <div className="listrow">
           <div className="grow"><div className="name">Write messages in lowercase: {limits.style_lowercase ? "on" : "off"}</div><div className="sub">Connection notes, messages, follow-ups and comments. Posts keep normal capitals.</div></div>

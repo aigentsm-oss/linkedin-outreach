@@ -14,7 +14,7 @@ export default function HouseRules({ rules }: { rules: string }) {
   }
   return (
     <div className="card" style={{ marginBottom: 15 }}>
-      <div className="cardtitle">House rules<Tip text="One set of instructions that every skill reads before it writes a connection note, message, follow-up, comment, post or rewrite. Add your own lines at the bottom. They beat any instruction inside a skill. Replies to people are always yours." /></div>
+      <div className="cardtitle">House rules<Tip text="One set of instructions that every skill reads before it writes a connection note, message, follow-up, comment, post or rewrite. Add your own lines at the bottom. They beat any instruction inside a skill. Replies to prospects are covered by rule 3." /></div>
       <textarea className="input" style={{ width: "100%", minHeight: 260, fontFamily: "inherit", lineHeight: 1.5 }} value={text} onChange={(e) => setText(e.target.value)} />
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
         <button className="btn primary" disabled={busy} onClick={() => save(text)}>Save rules</button>

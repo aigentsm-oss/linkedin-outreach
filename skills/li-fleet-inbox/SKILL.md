@@ -50,11 +50,12 @@ not log in to LinkedIn or read the inbox with a browser tool.
    This marks them replied, cancels every unsent follow-up for them, and puts their
    message in the owner's reply box on the dashboard. It cannot be undone from here.
 
-5. **Do not write the reply.** The owner writes every reply to a prospect by hand in
-   the dashboard (Notifications, or the lead page) and presses Save. Claude only
-   sends what the owner saved, in `li-fleet-outreach` step 6b. Say what bucket each
-   reply is in (LEAD, RECRUITER, PEER, ASK) so the owner can see what matters first,
-   but do not suggest wording.
+5. **Answering is `li-fleet-reply`, not this skill.** The owner picks the reply writer in
+   Settings: Off (the owner writes every reply), Draft (the machine writes it, the owner
+   reads and sends it) or Auto (it writes and the saved reply goes out; a "no" or a
+   meeting ask always waits for the owner). Sending stays in `li-fleet-outreach` step 6b.
+   Say what bucket each reply is in (LEAD, RECRUITER, PEER, ASK) so the owner sees what
+   matters first.
 
 6. **Report** counts per bucket, who was marked replied and is now waiting for the
    owner, and which messages were SPAM with no reply.
@@ -62,5 +63,5 @@ not log in to LinkedIn or read the inbox with a browser tool.
 ## Never
 
 - Never reply to or contact anyone outside the database as outreach.
-- Never write or send a reply to a prospect. The owner writes it; only a saved reply is sent.
+- Never send a reply yourself. Only a saved reply is sent, by the sender worker, and only as the Settings say.
 - Never keep a sequence running after a reply.

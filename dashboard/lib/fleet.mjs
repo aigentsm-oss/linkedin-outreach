@@ -336,14 +336,14 @@ async function recordReply(b) {
   if (!pr.length) throw new FleetError("prospect not found", 404);
   await stopProspect(id, "replied", "prospect replied: sequence stopped");
   await log(pr[0].owner_profile_id, "reply", { prospect_id: id, note: b.note || "" });
-  // Open a reply for the OWNER to answer. The AI never writes it.
+  // Open a reply to answer: the owner writes it, or the reply writer does when the owner turned it on (see replyDraft).
   const inbound = String(b.inbound || b.note || "").slice(0, 2000);
   const meet = meetingSignal(inbound);
   if (meet && pr[0].owner_profile_id) await log(pr[0].owner_profile_id, "meeting_proposed", { prospect_id: id, kind: meet.kind, link: meet.link });
   if (pr[0].owner_profile_id) {
     const open = await query("SELECT id, status FROM replies WHERE prospect_id=$1 AND status IN ('awaiting_human','ready') ORDER BY id DESC LIMIT 1", [id]);
     if (!open.length) await query("INSERT INTO replies (prospect_id, profile_id, inbound_text) VALUES ($1,$2,$3)", [id, pr[0].owner_profile_id, inbound]);
-    else if (open[0].status === "awaiting_human" && b.inbound) await query("UPDATE replies SET inbound_text=$2 WHERE id=$1", [open[0].id, inbound]);
+    else if (open[0].status === "awaiting_human" && b.inbound) await query("UPDATE replies SET inbound_text=$2, body=NULL WHERE id=$1", [open[0].id, inbound]); // a newer message: any machine draft is out of date
   }
   return { stopped: true, prospect_id: id };
 }
@@ -570,7 +570,7 @@ export const DEFAULT_RULES = `HOUSE RULES. Read these before you write anything.
 
 1. Connection notes, first messages, follow-ups and comments: write in lowercase. Start each sentence lowercase and write the word i as i. Names, companies and acronyms in the middle of a sentence keep their capitals. (The dashboard also applies this when the lowercase setting is on.)
 2. Posts and profile text (headline, about): normal capitalisation.
-3. Replies to people in a conversation are always written by the owner. Never draft or send one.
+3. Replies to a prospect: answer what they actually said, in plain words, short, in this profile's voice. Do not invent facts, prices or promises. Do not agree a meeting time (say you will send a link). If they say no or ask to stop, do not push.
 4. No em dashes, no hype words, no invented facts. Keep every real fact.
 5. Never add typos or misspellings on purpose.
 
@@ -1222,6 +1222,52 @@ async function dueReplies(b) {
   };
 }
 
+/** Reply writer (owner setting, default off): "draft" = the machine writes the answer and you read and send it; "auto" = it writes and the saved reply goes out by itself (when Replies is Automatic). */
+export async function replyWriter() {
+  const r = await query("SELECT value FROM settings WHERE key='reply_writer'");
+  return r.length && ["draft", "auto"].includes(r[0].value) ? r[0].value : "off";
+}
+
+/** One check for every saved reply, written by the owner or by the machine. */
+function checkReplyBody(raw) {
+  const body = String(raw || "").trim();
+  if (!body) throw new FleetError("Write your reply first", 422);
+  if (body.length > 2000) throw new FleetError("Keep the reply under 2000 characters", 422);
+  if (body.includes("{{")) throw new FleetError("The reply has an unfilled {{placeholder}}", 422);
+  return body;
+}
+
+// A person who says no, or who is arranging a meeting, is never answered by the machine on its own.
+const NOT_FOR_MACHINE = /\b(not interested|no thanks|no thank you|unsubscribe|stop (messaging|contacting|emailing)|remove me|leave me alone|don'?t contact)\b/i;
+
+/** Replies waiting for a machine-written answer (only when the reply writer is on). The watcher starts one job per reply. */
+async function replyDraftQueue() {
+  if ((await replyWriter()) === "off") return { reply_draft: [] };
+  const off = await pausedSlugs();
+  const rows = await query(
+    `SELECT r.id, r.inbound_text, pr.id AS prospect_id, pr.name, pr.company, p.slug, p.name AS sender
+       FROM replies r JOIN prospects pr ON pr.id=r.prospect_id JOIN profiles p ON p.id=r.profile_id
+      WHERE r.status='awaiting_human' AND r.body IS NULL AND length(trim(r.inbound_text)) > 0 ORDER BY r.created_at LIMIT 5`);
+  return { reply_draft: rows.filter((r) => !off.has(r.slug)) };
+}
+
+/** The machine's answer to one reply. Draft mode, a "no", or a meeting ask: it waits for the owner. Auto mode otherwise: it is saved as ready. */
+async function replyDraft(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("SELECT * FROM replies WHERE id=$1", [Number(b.id) || 0]);
+  if (!r.length) throw new FleetError("reply not found", 404);
+  if (r[0].profile_id !== p.id) throw new FleetError("this reply belongs to another profile", 409);
+  if (r[0].status !== "awaiting_human") throw new FleetError(`reply is ${r[0].status}, not waiting for an answer`, 409);
+  const mode = await replyWriter();
+  if (mode === "off") throw new FleetError("the reply writer is off", 409);
+  const body = checkReplyBody(b.body);
+  const send = mode === "auto" && !NOT_FOR_MACHINE.test(r[0].inbound_text) && !meetingSignal(r[0].inbound_text);
+  if (send) await query("UPDATE replies SET body=$2, status='ready', ready_at=now() WHERE id=$1", [r[0].id, body]);
+  else await query("UPDATE replies SET body=$2 WHERE id=$1", [r[0].id, body]);
+  await log(p.id, "reply_drafted", { prospect_id: r[0].prospect_id, auto: send });
+  return { ok: true, status: send ? "ready" : "awaiting_human" };
+}
+
 async function ownReadyReply(b) {
   const p = await getProfile(b.slug);
   const r = await query("SELECT * FROM replies WHERE id=$1", [Number(b.id) || 0]);
@@ -1328,6 +1374,7 @@ export async function ownerLimits() {
   for (const [k, [def, min, max]] of Object.entries(NUM_SETTINGS)) out[k] = await numSetting(k, def, min, max);
   out.replies_on = await repliesOn();
   out.style_lowercase = await lowercaseOn();
+  out.reply_writer = await replyWriter();
   return out;
 }
 
@@ -1555,6 +1602,8 @@ const FLEET = {
   image_add_generated: imageAddGenerated,
   post_queue: postQueue,
   pool_queue: poolQueue,
+  reply_draft_queue: replyDraftQueue,
+  reply_draft: replyDraft,
   due_followups: dueFollowups,
   record_reply: recordReply,
   queue_post: queuePost,
@@ -1577,7 +1626,7 @@ export async function fleetAction(action, body = {}) {
 }
 
 const PAUSED_BLOCKS = new Set([
-  "due_replies", "reply_sent", "reply_failed", "claim_daily", "assign_send_times", "due_to_send", "find_candidates", "verify_match",
+  "due_replies", "reply_sent", "reply_failed", "reply_draft", "claim_daily", "assign_send_times", "due_to_send", "find_candidates", "verify_match",
   "record_outreach", "claim", "queue_draft", "due_followups", "record_reply", "queue_post", "queue_engagement", "approved_posts",
   "record_posted", "find_prospect", "import_prospects", "pool_check", "image_pick", "image_use",
   "image_get", "image_note", "image_bank", "image_assign", "image_add_generated",
@@ -1671,6 +1720,10 @@ const UI = {
     }
     if (b.replies_on != null) await setSetting("replies", b.replies_on ? "on" : "off");
     if (b.style_lowercase != null) await setSetting("style_lowercase", b.style_lowercase ? "on" : "off");
+    if (b.reply_writer != null) {
+      if (!["off", "draft", "auto"].includes(b.reply_writer)) throw new FleetError("reply writer must be off, draft or auto", 422);
+      await setSetting("reply_writer", b.reply_writer);
+    }
     return { ok: true, limits: await ownerLimits() };
   },
   // Blank text resets to the default rules.
@@ -1804,10 +1857,7 @@ const UI = {
   },
   // Owner door only: the reply text is written by the owner and nobody else. Save makes it ready; the worker sends it once.
   async reply_save(b) {
-    const body = String(b.body || "").trim();
-    if (!body) throw new FleetError("Write your reply first", 422);
-    if (body.length > 2000) throw new FleetError("Keep the reply under 2000 characters", 422);
-    if (body.includes("{{")) throw new FleetError("The reply has an unfilled {{placeholder}}", 422);
+    const body = checkReplyBody(b.body);
     const r = await query("SELECT id, status FROM replies WHERE id=$1", [Number(b.id) || 0]);
     if (!r.length) throw new FleetError("reply not found", 404);
     if (!["awaiting_human", "ready", "failed"].includes(r[0].status)) throw new FleetError(`this reply is already ${r[0].status}`, 409);

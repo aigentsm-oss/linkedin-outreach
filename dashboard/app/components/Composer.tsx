@@ -9,14 +9,14 @@ export default function Composer({ reply, auto = true }: { reply: { id: number; 
   if (!reply || !["awaiting_human", "ready", "failed"].includes(reply.status)) {
     return (
       <div className="composer">
-        <div className="sub">Nothing to answer right now. When this person writes back, you write your answer here and the machine sends it.</div>
+        <div className="sub">Nothing to answer right now. When this person writes back, the answer goes here: written by you, or by the machine if the reply writer is on.</div>
       </div>
     );
   }
   return (
     <div className="composer">
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-        <span className="sub">Your reply (you write it, the machine only sends it)</span>
+        <span className="sub">{reply.status === "awaiting_human" && reply.body ? "Written by the machine for you. Read it, change it if you like, then send." : "Your reply"}</span>
         {reply.status === "ready" && <span className="pill blue">{auto ? "Saved, will be sent" : "Saved, not sent (manual): send it yourself"}</span>}
         {reply.status === "failed" && <span className="pill red">Did not send</span>}
       </div>
