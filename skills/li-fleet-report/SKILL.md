@@ -7,6 +7,8 @@ description: >-
   stop", or at the start of any new session.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-report
 
 The fleet's state lives in the database and its instructions live in the git

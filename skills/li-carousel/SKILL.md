@@ -7,6 +7,8 @@ description: >-
   carousel", or has a list-shaped idea that would die as a text post.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-carousel
 
 Document posts are the highest-dwell format on LinkedIn, because a swipe is

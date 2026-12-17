@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireSession } from "../../../lib/guard";
-import { autoApproveOn, followupMode, matchCheckOn, overlapCheck, ownerLimits, ownerProfiles, repliesOn, workspaceInfo } from "../../../lib/fleet.mjs";
+import { autoApproveOn, followupMode, houseRules, matchCheckOn, overlapCheck, ownerLimits, ownerProfiles, repliesOn, workspaceInfo } from "../../../lib/fleet.mjs";
+import HouseRules from "../../components/HouseRules";
 import { Pill, SectionHead, Tip } from "../../components/bits";
 import AutoApproveToggle from "../../components/AutoApproveToggle";
 import FollowupModeToggle from "../../components/FollowupModeToggle";
@@ -15,8 +16,8 @@ export const dynamic = "force-dynamic";
 
 export default async function Settings() {
   requireSession();
-  const [auto, fup, match, overlap, limits, senders, replies, info]: [boolean, "manual" | "auto", boolean, any, any, any[], boolean, { name: string; city: string }] =
-    await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck(), ownerLimits(), ownerProfiles(), repliesOn(), workspaceInfo()]);
+  const [auto, fup, match, overlap, limits, senders, replies, info, rules]: [boolean, "manual" | "auto", boolean, any, any, any[], boolean, { name: string; city: string }, string] =
+    await Promise.all([autoApproveOn(), followupMode(), matchCheckOn(), overlapCheck(), ownerLimits(), ownerProfiles(), repliesOn(), workspaceInfo(), houseRules()]);
   const clean = Object.values(overlap).every((v) => v === 0);
   return (
     <>
@@ -49,6 +50,7 @@ export default async function Settings() {
         </div>
       </div>
       <OwnerControls limits={limits} />
+      <HouseRules rules={rules} />
       <MistakeLab />
       <div className="card">
         <div className="cardtitle">Each profile<Tip text="Requests a day, posts a week, the score needed to start, and reading BNI Connect are set per profile, on that profile's page." /></div>

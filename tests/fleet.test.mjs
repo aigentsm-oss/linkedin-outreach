@@ -976,3 +976,14 @@ test("google calendar: sealed token, signed state, book meeting puts a Meet on t
   await U("gcal_disconnect", { slug: "gc" });
   assert.equal((await gcalStatus("gc")).connected, false);
 });
+
+test("house rules: default text, owner can replace it, blank resets, worker door and profile context both carry it", async () => {
+  const { DEFAULT_RULES } = await import("../dashboard/lib/fleet.mjs");
+  assert.equal((await F("house_rules", {})).rules, DEFAULT_RULES);
+  await U("set_house_rules", { rules: DEFAULT_RULES + "Always sign off with the first name only." });
+  assert.ok((await F("house_rules", {})).rules.endsWith("first name only."));
+  await mkProfile("hr", "HR", ["x"]);
+  assert.ok((await F("profile_get", { slug: "hr" })).rules.includes("first name only"), "skills read it through context");
+  await U("set_house_rules", { rules: "   " });
+  assert.equal((await F("house_rules", {})).rules, DEFAULT_RULES, "blank goes back to the default");
+});

@@ -9,6 +9,8 @@ description: >-
   people", or when a worker's run finds the pool low.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-pool
 
 The pool is every person waiting to be picked, shared by all senders. One person

@@ -8,6 +8,8 @@ description: >-
   <slug>", or "what categories should <slug> go after".
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-scan
 
 When an owner presses Connect on the dashboard, this skill checks that the right

@@ -7,6 +7,8 @@ description: >-
   follow up", or is reaching out to someone specific on LinkedIn.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-dm
 
 The invite note is 200 characters. The first DM decides whether there is a

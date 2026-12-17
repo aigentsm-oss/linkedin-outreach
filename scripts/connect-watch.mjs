@@ -101,6 +101,9 @@ function loadEnv() {
   return env;
 }
 
+/** Every agent job starts with this: the owner's house rules (edited in Settings) come before any skill. */
+const RULES_FIRST = `Before anything else, run: python fleet/fleet.py rules   Read the house rules it prints and follow them in everything you write. They beat any skill instruction that conflicts with them.\n\n`;
+
 const chromePath = () => [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
   .filter(Boolean).map((b) => join(b, "Google", "Chrome", "Application", "chrome.exe")).find(existsSync);
 
@@ -129,7 +132,7 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
     `The account is already connected and its Chrome window is open: use the mcp__browser__ tools, skip step 1 and step 8. ` +
     `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop. ` +
     `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`;
-  return { args: ["-p", prompt, "--model", process.env.SCAN_MODEL || "haiku", "--mcp-config", mcp, "--strict-mcp-config",
+  return { args: ["-p", RULES_FIRST + prompt, "--model", process.env.SCAN_MODEL || "haiku", "--mcp-config", mcp, "--strict-mcp-config",
     "--allowedTools", "mcp__browser", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
@@ -166,7 +169,7 @@ export function regenCommand(job, base, token) {
     `OLD TEXT:\n${job.text}\n\n` +
     `Write JSON {"entity":"${job.entity}","id":${job.id},"text":"<the new text>"} to ${file}, then run: python fleet/fleet.py raw regen_apply --file ${file}\n` +
     `If it replies with an error, fix the text and run it again. Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Then stop.`;
-  return { args: ["-p", prompt, "--model", process.env.REGEN_MODEL || "sonnet", "--allowedTools", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
+  return { args: ["-p", RULES_FIRST + prompt, "--model", process.env.REGEN_MODEL || "sonnet", "--allowedTools", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
 
@@ -192,7 +195,7 @@ const TOOLS = ["Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)
 /** Runs a headless Claude job with no browser. Success is decided by check(), which asks the dashboard. */
 function runAgent(prompt, model, env, base, check) {
   return new Promise((done) => {
-    const p = spawn("claude", ["-p", prompt, "--model", model, "--allowedTools", ...TOOLS], { cwd: ROOT, env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: env.FLEET_TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn("claude", ["-p", RULES_FIRST + prompt, "--model", model, "--allowedTools", ...TOOLS], { cwd: ROOT, env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: env.FLEET_TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
     p.on("error", () => done(false));

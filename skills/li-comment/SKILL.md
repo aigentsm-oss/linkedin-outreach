@@ -7,6 +7,8 @@ description: >-
   of comments for their engagement round.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-comment
 
 Commenting is the highest-leverage thing on LinkedIn and the easiest to do

@@ -182,7 +182,11 @@ def context(slug):
     meta = {k: p.get(k) for k in ("slug", "name", "sells", "audience", "themes", "timezone", "score", "outreach_unlock", "daily_invite_cap", "weekly_post_target")}
     with open(os.path.join(root, "profile.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
-    out({"dir": root, "files": ["voice.md", "recent-posts.md", "profile.json"], "profile": meta, "voice_empty": not voice.strip()})
+    rules = res.get("rules") or ""
+    with open(os.path.join(root, "house-rules.md"), "w", encoding="utf-8") as f:
+        f.write(rules)
+    out({"READ_FIRST": "house-rules.md: follow these rules in everything you write", "house_rules": rules,
+         "dir": root, "files": ["house-rules.md", "voice.md", "recent-posts.md", "profile.json"], "profile": meta, "voice_empty": not voice.strip()})
 
 
 def main():
@@ -190,6 +194,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("ping")
+    sub.add_parser("rules")
     p = sub.add_parser("context"); p.add_argument("--slug", required=True)
     p = sub.add_parser("voice-set"); p.add_argument("--slug", required=True); p.add_argument("--name", required=True); p.add_argument("--file", required=True)
     p = sub.add_parser("status"); p.add_argument("--slug")
@@ -222,6 +227,8 @@ def main():
 
     if a.cmd == "ping":
         out({"ok": True, "overlap": api("status")["overlap"]})
+    elif a.cmd == "rules":
+        print(api("house_rules")["rules"])
     elif a.cmd == "context":
         context(a.slug)
     elif a.cmd == "voice-set":

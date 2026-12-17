@@ -8,6 +8,8 @@ description: >-
   reads.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-profile
 
 A profile is not a resume. A resume answers "what have you done". A profile

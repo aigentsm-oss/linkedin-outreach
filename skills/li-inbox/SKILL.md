@@ -7,6 +7,8 @@ description: >-
   pastes a batch of LinkedIn messages, or is drowning in connection requests.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-inbox
 
 Most LinkedIn inboxes are 80% noise, and the cost of that noise is that the

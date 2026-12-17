@@ -7,6 +7,8 @@ description: >-
   "first message to my new connections", or at the start of each working day.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-followup
 
 The sequence per person is fixed by the core `li-dm` skill: invite note, first

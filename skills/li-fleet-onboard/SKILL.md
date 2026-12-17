@@ -9,6 +9,8 @@ description: >-
   list", or "optimise this profile before outreach".
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-onboard
 
 The fleet runs 5 or more LinkedIn profiles at once from one database. This skill

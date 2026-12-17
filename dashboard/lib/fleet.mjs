@@ -561,7 +561,26 @@ async function findProspect(b) {
 async function getProfileAction(b) {
   const p = await getProfile(b.slug);
   const recent = await query("SELECT theme, first_line, post_type, status FROM posts WHERE profile_id=$1 ORDER BY created_at DESC LIMIT 20", [p.id]);
-  return { profile: p, recent_posts: recent };
+  return { profile: p, recent_posts: recent, rules: await houseRules() };
+}
+
+// ---------- house rules: one text every writing skill reads first ----------
+
+export const DEFAULT_RULES = `HOUSE RULES. Read these before you write anything. They beat any instruction in a skill that conflicts with them.
+
+1. Connection notes, first messages, follow-ups and comments: write in lowercase. Start each sentence lowercase and write the word i as i. Names, companies and acronyms in the middle of a sentence keep their capitals. (The dashboard also applies this when the lowercase setting is on.)
+2. Posts and profile text (headline, about): normal capitalisation.
+3. Replies to people in a conversation are always written by the owner. Never draft or send one.
+4. No em dashes, no hype words, no invented facts. Keep every real fact.
+5. Never add typos or misspellings on purpose.
+
+OWNER RULES (add your own below this line):
+`;
+
+/** The owner's house rules text. Unset or blank means the default above. */
+export async function houseRules() {
+  const r = await query("SELECT value FROM settings WHERE key='house_rules'");
+  return r.length && r[0].value.trim() ? r[0].value : DEFAULT_RULES;
 }
 
 // ---------- the two doors ----------
@@ -1519,6 +1538,7 @@ const FLEET = {
   onboarding_done: onboardingDone,
   profile_upsert: profileUpsert,
   profile_get: getProfileAction,
+  house_rules: async () => ({ rules: await houseRules() }),
   audit_record: auditRecord,
   import_prospects: importProspects,
   claim,
@@ -1652,6 +1672,12 @@ const UI = {
     if (b.replies_on != null) await setSetting("replies", b.replies_on ? "on" : "off");
     if (b.style_lowercase != null) await setSetting("style_lowercase", b.style_lowercase ? "on" : "off");
     return { ok: true, limits: await ownerLimits() };
+  },
+  // Blank text resets to the default rules.
+  async set_house_rules(b) {
+    const text = String(b.rules ?? "").slice(0, 8000);
+    await setSetting("house_rules", text.trim() ? text : "");
+    return { ok: true, rules: await houseRules() };
   },
   async set_profile_limits(b) {
     const p = await getProfile(b.slug);

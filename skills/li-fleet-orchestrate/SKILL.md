@@ -7,6 +7,8 @@ description: >-
   team", or from the scheduled task.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-orchestrate
 
 The lead agent does no browsing and no outreach. It only starts the workers and records that it did.

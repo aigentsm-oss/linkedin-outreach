@@ -8,6 +8,8 @@ description: >-
   lead in the comments.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-reply
 
 The reply thread under your own post is where reach is actually decided. Every

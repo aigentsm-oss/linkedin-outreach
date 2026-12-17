@@ -7,6 +7,8 @@ description: >-
   engagement list.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-plan
 
 The control room. Everything else in this pack executes; this decides what

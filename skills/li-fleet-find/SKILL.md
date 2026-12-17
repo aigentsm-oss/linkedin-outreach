@@ -8,6 +8,8 @@ description: >-
   prospects left.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-find
 
 The sender's approved strategy card says which industries to reach (gap

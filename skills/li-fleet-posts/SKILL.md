@@ -8,6 +8,8 @@ description: >-
   ideas for <profile>", "comments for <profile>", or pastes post analytics.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-posts
 
 Each profile has its own posting database: ideas become drafts, drafts are

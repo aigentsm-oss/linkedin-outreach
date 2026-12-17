@@ -7,6 +7,8 @@ description: >-
   my analytics", "audit my content", or wants to know what to double down on.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-audit
 
 The only honest source of what works for an account is that account. Every

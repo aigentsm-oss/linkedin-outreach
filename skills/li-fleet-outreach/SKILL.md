@@ -7,6 +7,8 @@ description: >-
   "work today's list for <slug>", or when the scheduled outreach task fires.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-outreach
 
 This is the autonomous daily run. The owner asked for it in plain words: send a

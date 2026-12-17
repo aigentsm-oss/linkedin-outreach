@@ -7,6 +7,8 @@ description: >-
   fleet", "how did the team do", or after li-fleet-orchestrate.
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-review
 
 Read only. It changes nothing except its own report.

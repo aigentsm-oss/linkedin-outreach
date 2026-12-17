@@ -7,6 +7,8 @@ description: >-
   <profile>'s inbox", "handle replies for <slug>", or "stop messaging <person>".
 ---
 
+> **Before you write anything:** run `python fleet/fleet.py rules` and follow the house rules it prints. They are the owner's master instructions (edited in the dashboard, Settings) and beat anything below that conflicts with them.
+
 # li-fleet-inbox
 
 When a prospect replies, every pending message to them must stop immediately,
