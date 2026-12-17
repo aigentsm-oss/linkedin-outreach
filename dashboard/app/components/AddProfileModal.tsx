@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { callUi } from "./act";
 import { Icon } from "./Shell";
 
-const BLANK = { name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "" };
+const BLANK = { name: "", linkedin_url: "", sells: "", audience: "", bni_member: false, bni_url: "", chapter: "", connect_google: false };
 
 /** The "Add profile" button and its form. No passwords are asked for.
  *  first: opens by itself once per sign-in session (used when there is no profile yet). side: a menu-style button for the sidebar. */
@@ -35,8 +35,8 @@ export default function AddProfileModal({ first = false, side = false }: { first
           <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
             <div><label className="sub" htmlFor="n">Name, as it shows on LinkedIn</label><input id="n" className="field" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
             <div><label className="sub" htmlFor="u">Link to the LinkedIn profile</label><input id="u" className="field" placeholder="https://www.linkedin.com/in/your-name" value={f.linkedin_url} onChange={(e) => set("linkedin_url", e.target.value)} /></div>
-            <div><label className="sub" htmlFor="s">What do you sell? One line is enough.</label><input id="s" className="field" value={f.sells} onChange={(e) => set("sells", e.target.value)} /></div>
-            <div><label className="sub" htmlFor="a">Who do you sell to?</label><input id="a" className="field" value={f.audience} onChange={(e) => set("audience", e.target.value)} /></div>
+            <div><label className="sub" htmlFor="s">What do you sell? (optional, helps the first draft)</label><input id="s" className="field" value={f.sells} onChange={(e) => set("sells", e.target.value)} /></div>
+            <div><label className="sub" htmlFor="a">Who do you sell to? (optional)</label><input id="a" className="field" value={f.audience} onChange={(e) => set("audience", e.target.value)} /></div>
             <label className="checklist"><input type="checkbox" checked={f.bni_member} onChange={(e) => set("bni_member", e.target.checked)} /> This person is a BNI member</label>
             {f.bni_member && (
               <>
@@ -44,6 +44,7 @@ export default function AddProfileModal({ first = false, side = false }: { first
                 <div><label className="sub" htmlFor="c">BNI chapter</label><input id="c" className="field" value={f.chapter} onChange={(e) => set("chapter", e.target.value)} /></div>
               </>
             )}
+            <label className="checklist"><input type="checkbox" checked={f.connect_google} onChange={(e) => set("connect_google", e.target.checked)} /> Connect Google account (opens LinkedIn and Google sign-in for this person, so meetings can go on their calendar)</label>
           </div>
           {err && <div className="err">{err}</div>}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 17 }}>

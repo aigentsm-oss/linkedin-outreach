@@ -951,9 +951,9 @@ test("google calendar: sealed token, signed state, book meeting puts a Meet on t
   await mkProfile("gc", "GC", ["x"]); await load(2);
   const [p1] = (await F("claim", { slug: "gc", n: 1 })).claimed;
   await assert.rejects(() => U("book_meeting", { prospect_id: p1.id, start: "2099-01-05T10:00" }), /connect Google Calendar/);
-  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: false, email: "" });
+  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: false, email: "", pending: false });
   await gcalSave("gc", "refresh-123", "owner@example.com");
-  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: true, email: "owner@example.com" });
+  assert.deepEqual(await gcalStatus("gc"), { configured: true, connected: true, email: "owner@example.com", pending: false });
   const raw = (await query("SELECT value FROM settings WHERE key='gcal:gc'"))[0].value;
   assert.ok(!raw.includes("refresh-123"), "token is not stored in plain text");
 
@@ -986,6 +986,22 @@ test("house rules: default text, owner can replace it, blank resets, worker door
   assert.ok((await F("profile_get", { slug: "hr" })).rules.includes("first name only"), "skills read it through context");
   await U("set_house_rules", { rules: "   " });
   assert.equal((await F("house_rules", {})).rules, DEFAULT_RULES, "blank goes back to the default");
+});
+
+test("google sign-in: the owner asks, the watcher gets a signed link in the profile window, saving clears the ask", async () => {
+  process.env.GOOGLE_CLIENT_ID = "id"; process.env.GOOGLE_CLIENT_SECRET = "sec";
+  const { gcalSave, gcalStatus } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("gg", "GG", ["x"]);
+  assert.equal((await gcalStatus("gg")).pending, false);
+  await U("gcal_connect", { slug: "gg" });
+  assert.equal((await gcalStatus("gg")).pending, true);
+  assert.ok((await F("pending_connections", {})).pending.some((c) => c.slug === "gg" && c.provider === "google"));
+  const { url } = await F("gcal_link", { slug: "gg", origin: "https://orbit.example" });
+  assert.ok(url.startsWith("https://accounts.google.com/") && url.includes(encodeURIComponent("https://orbit.example/api/google/callback")));
+  await assert.rejects(() => F("gcal_link", { slug: "gg", origin: "javascript:alert(1)" }), /dashboard address/);
+  await gcalSave("gg", "refresh", "gg@example.com");
+  const st = await gcalStatus("gg");
+  assert.equal(st.pending, false); assert.equal(st.connected, true);
 });
 
 test("reply writer: off by default; draft waits for the owner; auto sends, except a no or a meeting ask; machine text is checked like the owner's", async () => {

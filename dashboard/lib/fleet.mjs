@@ -749,6 +749,9 @@ async function poolQueue() {
   const target = await numSetting("pool_target", 100, 10, 1000), cap = await numSetting("pool_cap", 80, 5, 1000);
   const stats = await poolStats();
   if (stats.ready > Math.max(0, target - cap)) return { pool: [] };
+  // One refill run per 6 hours, remembered here, so restarting the watcher does not start another one.
+  const recent = await query("SELECT 1 FROM agent_reports WHERE task='pool' AND at > now() - interval '6 hours' LIMIT 1");
+  if (recent.length) return { pool: [] };
   const off = await pausedSlugs();
   const live = (await query(
     `SELECT p.slug, p.name FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
@@ -1037,7 +1040,25 @@ async function imageUse(b) {
 export async function gcalSave(slug, refreshToken, email) {
   const p = await getProfile(slug);
   await setSetting(`gcal:${p.slug}`, gcal.seal(JSON.stringify({ refresh_token: refreshToken, email })));
+  await query("DELETE FROM settings WHERE key=$1", [`gcal_pending:${p.slug}`]);
   await log(p.id, "gcal_connected", { email });
+}
+
+/** The owner asked to connect Google for this profile: the watcher opens that profile's own browser window at Google's sign-in (setting 'gcal_pending:<slug>', valid 15 minutes). */
+async function gcalRequest(slug) {
+  const p = await getProfile(slug);
+  if (!gcal.configured()) throw new FleetError("Google is not set up on the server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)", 409);
+  await setSetting(`gcal_pending:${p.slug}`, "1");
+  await log(p.id, "gcal_requested", {});
+}
+
+/** Worker door: the signed Google sign-in link for one profile. The origin is the dashboard's own address, where Google sends the answer back. */
+async function gcalLink(b) {
+  const p = await getProfile(b.slug);
+  const origin = String(b.origin || "").replace(/\/$/, "");
+  if (!/^https?:\/\/[^/\s]+$/.test(origin)) throw new FleetError("origin must be the dashboard address", 422);
+  if (!gcal.configured()) throw new FleetError("Google is not set up on the server yet", 409);
+  return { url: gcal.authUrl(`${origin}/api/google/callback`, p.slug) };
 }
 
 async function gcalRead(slug) {
@@ -1049,7 +1070,8 @@ async function gcalRead(slug) {
 /** For the profile page: is Google set up on the server, and is this profile connected (and as which account)? */
 export async function gcalStatus(slug) {
   const t = await gcalRead(slug);
-  return { configured: gcal.configured(), connected: !!t, email: t?.email || "" };
+  const w = await query("SELECT 1 FROM settings WHERE key=$1 AND set_at > now() - interval '15 minutes'", [`gcal_pending:${slug}`]);
+  return { configured: gcal.configured(), connected: !!t, email: t?.email || "", pending: w.length > 0 };
 }
 
 /** Book a Google Meet on this profile's own calendar for a prospect, and give back the line to send them on LinkedIn. The owner sends it; nothing is sent here. */
@@ -1081,7 +1103,11 @@ async function pendingConnections() {
     `SELECT p.slug, p.name, a.provider, a.account_url, p.linkedin_url, p.bni_url, p.chapter, p.card_status
        FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='pending' ORDER BY a.requested_at`
   );
-  return { pending: pending.filter((r) => !off.has(r.slug)) };
+  // Google sign-in asks (provider 'google') ride in the same list; the watcher opens the profile's browser at Google's page for them.
+  const goog = await query(
+    `SELECT p.slug, p.name, 'google' AS provider FROM settings s JOIN profiles p ON 'gcal_pending:' || p.slug = s.key
+      WHERE s.set_at > now() - interval '15 minutes' ORDER BY s.set_at`);
+  return { pending: [...pending, ...goog].filter((r) => !off.has(r.slug)) };
 }
 
 // ---------- discovery by LinkedIn search, and the match check ----------
@@ -1348,33 +1374,35 @@ const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "r
 
 export async function notifications(limit = 50) {
   const out = [];
-  const rep = await query(
+  // Every query below starts at once (each is awaited where it is used), so the page waits for the slowest one, not the sum of all.
+  const poolP = poolStats();
+  const rep = query(
     `SELECT r.id, r.status, r.created_at AS at, r.inbound_text, r.fail_note, pr.id AS prospect_id, pr.name, p.name AS sender
        FROM replies r JOIN prospects pr ON pr.id=r.prospect_id JOIN profiles p ON p.id=r.profile_id
       WHERE r.status IN ('awaiting_human','failed') ORDER BY r.created_at DESC LIMIT 30`);
-  for (const r of rep)
+  const acc = query(
+    `SELECT pr.id, pr.name, pr.connected_at AS at, p.name AS sender FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
+      WHERE pr.connected_at >= now() - interval '3 days' ORDER BY pr.connected_at DESC LIMIT 20`);
+  const sign = query(
+    `SELECT p.name, a.provider, COALESCE(a.last_checked_at, a.requested_at, now()) AS at, a.note
+       FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='needs_signin'`);
+  const blocked = query(
+    `SELECT e.at, COALESCE(p.name,'') AS sender, e.detail->>'note' AS note FROM events e LEFT JOIN profiles p ON p.id=e.profile_id
+      WHERE e.kind='outreach_blocked' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
+  const meets = query(
+    `SELECT e.at, e.detail, pr.id AS prospect_id, pr.name, p.name AS sender FROM events e JOIN profiles p ON p.id=e.profile_id JOIN prospects pr ON pr.id=(e.detail->>'prospect_id')::int
+      WHERE e.kind='meeting_proposed' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
+  const cards = query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
+  for (const r of await rep)
     out.push({ kind: r.status === "failed" ? "reply_failed" : "reply_waiting", at: r.at, href: `/inbox?lead=${r.prospect_id}`, reply_id: r.id,
       text: r.status === "failed" ? `Sending your reply to ${r.name || "a prospect"} failed: ${r.fail_note || "no reason given"}` : `${r.name || "A prospect"} replied to ${r.sender}. Your answer is waiting.`,
       preview: r.inbound_text });
-  const acc = await query(
-    `SELECT pr.id, pr.name, pr.connected_at AS at, p.name AS sender FROM prospects pr JOIN profiles p ON p.id=pr.owner_profile_id
-      WHERE pr.connected_at >= now() - interval '3 days' ORDER BY pr.connected_at DESC LIMIT 20`);
-  for (const a of acc) out.push({ kind: "accepted", at: a.at, href: `/inbox?lead=${a.id}`, text: `${a.name || "Someone"} accepted ${a.sender}'s request.` });
-  const sign = await query(
-    `SELECT p.name, a.provider, COALESCE(a.last_checked_at, a.requested_at, now()) AS at, a.note
-       FROM connected_accounts a JOIN profiles p ON p.id=a.profile_id WHERE a.status='needs_signin'`);
-  for (const s of sign) out.push({ kind: "signin_needed", at: s.at, href: "/accounts", text: `${s.name}: sign in to ${s.provider === "bni" ? "BNI" : "LinkedIn"} in the Claude browser. ${s.note || ""}`.trim() });
-  const blocked = await query(
-    `SELECT e.at, COALESCE(p.name,'') AS sender, e.detail->>'note' AS note FROM events e LEFT JOIN profiles p ON p.id=e.profile_id
-      WHERE e.kind='outreach_blocked' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
-  for (const e of blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
-  const meets = await query(
-    `SELECT e.at, e.detail, pr.id AS prospect_id, pr.name, p.name AS sender FROM events e JOIN profiles p ON p.id=e.profile_id JOIN prospects pr ON pr.id=(e.detail->>'prospect_id')::int
-      WHERE e.kind='meeting_proposed' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
-  for (const m of meets)
+  for (const a of await acc) out.push({ kind: "accepted", at: a.at, href: `/inbox?lead=${a.id}`, text: `${a.name || "Someone"} accepted ${a.sender}'s request.` });
+  for (const s of await sign) out.push({ kind: "signin_needed", at: s.at, href: "/accounts", text: `${s.name}: sign in to ${s.provider === "bni" ? "BNI" : "LinkedIn"} in the Claude browser. ${s.note || ""}`.trim() });
+  for (const e of await blocked) out.push({ kind: "run_blocked", at: e.at, href: "/", text: `Outreach stopped${e.sender ? ` for ${e.sender}` : ""}: ${e.note || "LinkedIn showed a warning"}` });
+  for (const m of await meets)
     out.push({ kind: "meeting_proposed", at: m.at, href: `/inbox?lead=${m.prospect_id}`, text: m.detail.kind === "link" ? `${m.name || "A prospect"} sent ${m.sender} a meeting link: ${m.detail.link}` : `${m.name || "A prospect"} wants to meet ${m.sender}. Reply with a time.` });
-  const cards = await query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
-  for (const c of cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  for (const c of await cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
   // Picture bank: low or empty for a profile that posts, and pictures the machine made because none fitted.
   try {
     const off = await pausedSlugs();
@@ -1384,7 +1412,7 @@ export async function notifications(limit = 50) {
     const made = await query("SELECT e.at, p.slug, p.name FROM events e JOIN profiles p ON p.id=e.profile_id WHERE e.kind='image_generated' AND e.at >= now() - interval '3 days' ORDER BY e.at DESC LIMIT 10");
     for (const m of made) out.push({ kind: "image_generated", at: m.at, href: `/profiles/${m.slug}`, text: `A picture was made for ${m.name}'s post because none in the bank fitted. Add real pictures when you can.` });
   } catch {} // the picture table may not exist on an older database
-  const pool = await poolStats();
+  const pool = await poolP;
   if (pool.imported > 0 && pool.low) out.push({ kind: "pool_low", at: new Date(), href: "/team", text: `The pool is running low: ${pool.ready} people left${pool.days_left == null ? "" : ` (about ${pool.days_left} days)`}.` });
   if (pool.need_roster) out.push({ kind: "roster_needed", at: new Date(), href: "/people", text: "BNI people are running low. Import a fresh BNI roster." });
   out.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
@@ -1621,6 +1649,7 @@ const FLEET = {
   verify_match: verifyMatch,
   card_save: cardSave,
   pending_connections: pendingConnections,
+  gcal_link: gcalLink,
   scan_queue: scanQueue,
   score_queue: scoreQueue,
   connected_accounts: connectedAccounts,
@@ -1813,6 +1842,10 @@ const UI = {
     return { ok: true };
   },
   book_meeting: bookMeeting,
+  async gcal_connect(b) {
+    await gcalRequest(b.slug);
+    return { ok: true, status: "pending" };
+  },
   async gcal_disconnect(b) {
     const p = await getProfile(b.slug);
     await query("DELETE FROM settings WHERE key=$1", [`gcal:${p.slug}`]);
@@ -1872,6 +1905,11 @@ const UI = {
       [slug, name, String(b.sells || "").slice(0, 300), String(b.audience || "").slice(0, 200), String(b.timezone || "Asia/Kolkata"), li, !!b.bni_member, bniUrl || null, String(b.chapter || "").slice(0, 80) || null]
     );
     await log(r[0].id, "onboard_requested", { slug, bni_member: !!b.bni_member });
+    // "Connect Google account" ticked: LinkedIn and Google both open for sign-in in this profile's own window.
+    if (b.connect_google) {
+      await query("INSERT INTO connected_accounts (profile_id,provider,status,account_url,requested_at) VALUES ($1,'linkedin','pending',$2,now())", [r[0].id, li]);
+      await gcalRequest(slug).catch(() => {}); // Google may not be set up on this server yet; the profile page says so
+    }
     return { ok: true, slug };
   },
   // The owner asks to connect an account. This only records the request: the worker then checks, in the

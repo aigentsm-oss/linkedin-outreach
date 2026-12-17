@@ -30,7 +30,7 @@ async function open() {
       G.q = async (text, params = []) => await sql.query(text, params);
     } else {
       // Supabase and any other Postgres: standard driver. On Vercel use Supabase's
-      // transaction pooler string (port 6543); max:1 keeps each serverless instance to one connection.
+      // transaction pooler string (port 6543); a few connections per instance let one page's queries run side by side.
       const pg = (await import("pg")).default;
       const u = new URL(url);
       u.searchParams.delete("sslmode"); // pg would read sslmode=require as verify-full; set ssl explicitly below
@@ -38,7 +38,7 @@ async function open() {
       const local = ["localhost", "127.0.0.1"].includes(u.hostname);
       const pool = new pg.Pool({
         connectionString: u.toString(),
-        max: 1,
+        max: Number(process.env.DATABASE_POOL_MAX) || 4, // a page asks many things at once; one connection made them queue
         idleTimeoutMillis: 10000,
         // DATABASE_CA (PEM) turns on full certificate verification. Without it the link is encrypted
         // but the server certificate is not verified: set DATABASE_CA for production.

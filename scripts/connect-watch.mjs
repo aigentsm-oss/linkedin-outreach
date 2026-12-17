@@ -293,6 +293,19 @@ async function main() {
       const { pending } = await api("pending_connections");
       for (const c of pending) {
         const key = c.slug + "|" + c.provider, port = portFor(c.slug);
+        if (c.provider === "google") {
+          // Google sign-in: the same per-profile browser window as LinkedIn, opened at Google's page. The dashboard marks it done when Google answers; nothing to detect here.
+          if (!open.has(key)) {
+            const { url } = await api("gcal_link", { slug: c.slug, origin: base }).catch((e) => { console.error(`Google link for ${c.name}: ${e.message}`); return {}; });
+            if (!url) continue;
+            const dir = join(ROOT, ".fleet-work", "browser", c.slug);
+            mkdirSync(dir, { recursive: true });
+            spawn(chrome, [`--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, "--no-first-run", "--new-window", url], { detached: true, stdio: "ignore" }).unref();
+            open.set(key, Date.now());
+            console.log(`Opened a Google sign-in window for ${c.name}. Sign in there and allow the calendar.`);
+          }
+          continue;
+        }
         if (!open.has(key)) {
           // --fresh: a new Connect with no window open starts from a clean folder, so no old Google or LinkedIn login is offered.
           if (FRESH && !(await tabs(port))) await resetProfileBrowser(c.slug, port);
