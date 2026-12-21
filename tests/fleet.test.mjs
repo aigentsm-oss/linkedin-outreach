@@ -838,7 +838,7 @@ test("scheduler, picture matching, made pictures, notifications, score again", a
   await F("card_save", { slug: "sc", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", network: ["Law"], wants: ["Clients"], gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
   await U("card_approve", { slug: "sc" });
   const wants = async () => (await F("post_queue")).post.find((s) => s.slug === "sc");
-  assert.equal(await wants(), undefined, "no score yet: no posts");
+  assert.equal((await wants()).need, 2, "no score yet: it still posts (posting runs at any score)");
   await F("audit_record", { slug: "sc", score: 80, breakdown: {} });
   assert.equal((await wants()).need, 2, "weekly target 4 is capped at 2 a week");
   const body = (n) => `Post number ${n}: a client asked why quotes take a week, and the honest answer cost us a deal worth ${n}0k.`;
@@ -986,6 +986,28 @@ test("house rules: default text, owner can replace it, blank resets, worker door
   assert.ok((await F("profile_get", { slug: "hr" })).rules.includes("first name only"), "skills read it through context");
   await U("set_house_rules", { rules: "   " });
   assert.equal((await F("house_rules", {})).rules, DEFAULT_RULES, "blank goes back to the default");
+});
+
+test("apply: an approved headline goes to the watcher and marking it done asks for a new score; the pool waits for the outreach score, posting does not", async () => {
+  await mkProfile("ap", "AP", ["x"], 55);
+  await query("UPDATE profiles SET card_status='approved' WHERE slug='ap'");
+  await U("connect_account", { slug: "ap", provider: "linkedin", account_url: "https://www.linkedin.com/in/ap-person/" });
+  await F("account_status", { slug: "ap", provider: "linkedin", status: "connected" });
+  await load(5);
+  assert.deepEqual((await F("pool_queue", {})).pool, [], "score 55 is under 70: no pool refill yet");
+  assert.ok((await F("post_queue", {})).post.some((x) => x.slug === "ap"), "but it posts");
+  await F("audit_record", { slug: "ap", score: 55, versions: [{ section: "headline", before: "x", after: "Helps Pune firms win more clients", humanizer_score: 75 }] });
+  const v = (await query("SELECT id FROM profile_versions"))[0].id;
+  assert.deepEqual((await F("apply_queue", {})).apply, [], "not approved yet: nothing to apply");
+  await U("approve", { entity: "profile_version", id: v });
+  const q = (await F("apply_queue", {})).apply;
+  assert.equal(q[0].slug, "ap"); assert.equal(q[0].items[0].text, "Helps Pune firms win more clients");
+  await reject(F("version_applied", { slug: "ap", id: 99999 }), /approved rewrite/);
+  await F("version_applied", { slug: "ap", id: v });
+  assert.deepEqual((await F("apply_queue", {})).apply, []);
+  assert.ok((await F("score_queue", {})).score.some((x) => x.slug === "ap"), "applied and still under 70: score again");
+  await F("audit_record", { slug: "ap", score: 80 });
+  assert.equal((await F("pool_queue", {})).pool[0]?.slug, "ap", "at 70 or more it fills the pool");
 });
 
 test("google sign-in: the owner asks, the watcher gets a signed link in the profile window, saving clears the ask", async () => {

@@ -740,6 +740,29 @@ async function scoreQueue() {
   return { score: rows.filter((r) => !off.has(r.slug)) };
 }
 
+/** Headline and About rewrites the owner approved and nobody applied yet, for connected, active senders. The watcher puts them on LinkedIn. */
+async function applyQueue() {
+  const off = await pausedSlugs();
+  const rows = await query(
+    `SELECT p.slug, p.name, v.id, v.section, v.after_text AS text FROM profile_versions v JOIN profiles p ON p.id=v.profile_id
+       JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
+      WHERE v.approval='approved' AND v.applied_at IS NULL AND lower(v.section) ~ '^(headline|about)' ORDER BY v.id`);
+  const by = new Map();
+  for (const r of rows.filter((x) => !off.has(x.slug))) (by.get(r.slug) || by.set(r.slug, { slug: r.slug, name: r.name, items: [] }).get(r.slug)).items.push({ id: r.id, section: r.section, text: r.text });
+  return { apply: [...by.values()] };
+}
+
+/** Worker door: the agent put one approved rewrite on LinkedIn and read it back. When none are left and the score is still under the outreach score, ask for a fresh score. */
+async function versionApplied(b) {
+  const p = await getProfile(b.slug);
+  const r = await query("UPDATE profile_versions SET applied_at=now() WHERE id=$1 AND profile_id=$2 AND approval='approved' RETURNING id", [Number(b.id) || 0, p.id]);
+  if (!r.length) throw new FleetError("only an approved rewrite of this profile can be marked applied", 409);
+  await log(p.id, "profile_applied", { version_id: r[0].id });
+  const left = await query("SELECT 1 FROM profile_versions WHERE profile_id=$1 AND approval='approved' AND applied_at IS NULL LIMIT 1", [p.id]);
+  if (!left.length && (p.score == null || p.score < p.outreach_unlock)) await setSetting(`score_redo:${p.slug}`, "1");
+  return { ok: true };
+}
+
 /**
  * The pool refill job. When few people are left (pool_target minus pool_cap, 20 by default), one connected profile fills the pool again:
  * the BNI reader (a profile with Read BNI Connect on, normally Pawan) reads BNI; when BNI gives nothing more, the same run tops up from LinkedIn search.
@@ -755,8 +778,8 @@ async function poolQueue() {
   const off = await pausedSlugs();
   const live = (await query(
     `SELECT p.slug, p.name FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
-      WHERE p.card_status='approved' ORDER BY p.id`)).filter((r) => !off.has(r.slug));
-  let pick = null;
+      WHERE p.card_status='approved' AND p.score IS NOT NULL AND p.score >= p.outreach_unlock ORDER BY p.id`)).filter((r) => !off.has(r.slug));
+  let pick = null; // only a profile at or above the outreach score fills the pool: below it, the profile posts and rebuilds first
   for (const r of live) if (!pick && (await bniReadOn(r.slug))) pick = { ...r, bni: true };
   if (!pick && live[0]) pick = { ...live[0], bni: false };
   return { pool: pick ? [{ slug: pick.slug, name: pick.name, ready: stats.ready, want: target - stats.ready, bni: pick.bni }] : [] };
@@ -1010,7 +1033,7 @@ async function imageAddGenerated(b) {
 }
 
 /**
- * Posting scheduler: profiles that are connected, have an approved card, are above the outreach score and not paused,
+ * Posting scheduler: profiles that are connected, have an approved card and are not paused (any score),
  * and have fewer posts this week than allowed. The allowance is the profile's weekly target, capped by the owner setting post_week_max (default 2).
  */
 async function postQueue() {
@@ -1020,7 +1043,7 @@ async function postQueue() {
     `SELECT p.slug, p.name, p.weekly_post_target AS target,
             (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status<>'rejected' AND q.created_at > now() - interval '7 days') AS recent
        FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
-      WHERE p.card_status='approved' AND p.score IS NOT NULL AND p.score >= p.outreach_unlock`);
+      WHERE p.card_status='approved'`); // posting runs at any score: below the outreach score a profile posts and rebuilds itself first
   return { post: rows.filter((r) => !off.has(r.slug)).map((r) => ({ slug: r.slug, name: r.name, need: Math.min(r.target, max) - r.recent })).filter((r) => r.need > 0) };
 }
 
@@ -1651,6 +1674,8 @@ const FLEET = {
   card_save: cardSave,
   pending_connections: pendingConnections,
   gcal_link: gcalLink,
+  apply_queue: applyQueue,
+  version_applied: versionApplied,
   // Worker door: the owner closed the Google sign-in tab, so the ask ends and the card goes back to "Connect".
   async gcal_closed(b) {
     const p = await getProfile(b.slug);

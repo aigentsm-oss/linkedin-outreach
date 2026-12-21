@@ -23,7 +23,7 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
     else if (item.entity === "profile_version") run("mark_applied", { id: item.id });
     else run("mark_sent", key);
   };
-  const doneLabel = item.entity === "post" ? "I posted it" : item.entity === "profile_version" ? "I changed the profile" : "I sent it";
+  const doneLabel = item.entity === "post" ? "I posted it" : item.entity === "profile_version" ? "I changed it myself" : "I sent it";
   const score = item.score == null ? null : Number(item.score);
   return (
     <div className={"card item" + (mode === "approve" ? " pending" : "")}>
@@ -37,7 +37,7 @@ function Card({ item, name, mode }: { item: QItem; name: string; mode: "approve"
       {blank && <div className="err">This text still has a blank to fill in, so it cannot be approved yet.</div>}
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
         <span className="sub">
-          {mode === "approve" ? d.what : "Approved. The machine sends it when it runs, or you can send it yourself."}
+          {mode === "approve" ? d.what : item.entity === "profile_version" ? "Approved. The machine puts it on LinkedIn by itself when the watcher runs. Click the button only if you did it by hand." : "Approved. The machine sends it when it runs, or you can send it yourself."}
           {score != null ? ` Reads naturally: ${score >= 70 ? "very well" : score >= 60 ? "well" : "needs work"}.` : ""}
         </span>
         <div className="toolbar" style={{ margin: 0 }}>

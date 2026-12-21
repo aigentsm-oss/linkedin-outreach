@@ -121,6 +121,13 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
       `People BNI shows without a LinkedIn link go in with no link and are matched later. If BNI gives nothing more, top up from LinkedIn search as the skill says. ` +
       `Never send a connection request or a message from this job. ` +
       `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
+    : kind === "apply"
+    ? `The owner approved headline and About rewrites for the profile with slug "${slug}". Put them on LinkedIn. ` +
+      `Get them with: echo {} | python fleet/fleet.py raw apply_queue --file -   and use the entry for this slug (each item has id, section and the exact text). ` +
+      `Read skills/li-fleet-onboard/SKILL.md, part D only (Apply headline and About), and follow it exactly: back up first, type the exact approved text, read it back and require an exact match, save, read the live page back, touch nothing else, never announce the change to the network. ` +
+      `The account is already connected and its Chrome window is open: use the mcp__browser__ tools. If LinkedIn shows a sign-in or security check, stop and change nothing. ` +
+      `After EACH item is saved and verified, run: echo {"slug":"${slug}","id":<item id>} | python fleet/fleet.py raw version_applied --file -   Do not re-score; the dashboard asks for that itself. ` +
+      `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
     : kind === "score"
     ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
       `Its voice card is already approved: read it with python fleet/fleet.py context ${slug}. The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
@@ -410,12 +417,14 @@ async function main() {
         const { study = [] } = await api("image_study_queue").catch(() => ({}));
         const { post = [] } = await api("post_queue").catch(() => ({}));
         const { pool = [] } = await api("pool_queue").catch(() => ({}));
-        const jobs = [...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...pool.map((x) => ({ x, kind: "pool" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
+        const { apply = [] } = await api("apply_queue").catch(() => ({})); // approved headline/About rewrites: the owner is waiting on these
+        const jobs = [...apply.map((x) => ({ x, kind: "apply" })), ...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...pool.map((x) => ({ x, kind: "pool" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
         const job = jobs.find((j) => !(cooldown.get(j.kind + ":" + j.x.slug) > Date.now()));
         if (job) {
           const { x, kind } = job, key = kind + ":" + x.slug;
           scanning = key;
           const say = {
+            apply: [`Putting the approved headline/About on LinkedIn for ${x.name} ...`, `Profile updated for ${x.name}. A new score follows.`],
             scan: [`Scanning ${x.name} ...`, `Scan finished for ${x.name}. The draft card is on the dashboard.`],
             score: [`Scoring ${x.name} (approved voice card) ...`, `Score saved for ${x.name}. Rewrites wait on the Approvals page.`],
             pool: [`Filling the people pool through ${x.name} (${x.bni ? "BNI first, then LinkedIn search" : "LinkedIn search"}; ${x.ready} left) ...`, `Pool run finished for ${x.name}.`],
