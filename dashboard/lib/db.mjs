@@ -38,8 +38,8 @@ async function open() {
       const local = ["localhost", "127.0.0.1"].includes(u.hostname);
       const pool = new pg.Pool({
         connectionString: u.toString(),
-        max: Number(process.env.DATABASE_POOL_MAX) || 4, // a page asks many things at once; one connection made them queue
-        idleTimeoutMillis: 10000,
+        max: Number(process.env.DATABASE_POOL_MAX) || 10, // a page and its layout ask about 40 things at once; 4 connections made them queue in rounds, each round a full trip to the database
+        idleTimeoutMillis: 60000, // a new connection costs several trips (TCP, TLS, login): keep warm ones for a minute
         // DATABASE_CA (PEM) turns on full certificate verification. Without it the link is encrypted
         // but the server certificate is not verified: set DATABASE_CA for production.
         ssl: local ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false },
@@ -61,7 +61,21 @@ export async function migrate() {
   G.migrated = true;
 }
 
+// Identical SELECTs that are in flight at the same moment share one round trip (a page and its layout both read the same profile and switches).
+// Each caller gets its own copy of the rows, and the entry goes away the moment the answer arrives, so nothing is ever served stale.
+const flying = new Map();
+
 export async function query(text, params = []) {
+  if (/^\s*select\b/i.test(text)) {
+    const key = text + "\u0000" + JSON.stringify(params);
+    let p = flying.get(key);
+    if (!p) { p = run(text, params).finally(() => flying.delete(key)); flying.set(key, p); }
+    return (await p).map((r) => ({ ...r }));
+  }
+  return run(text, params);
+}
+
+async function run(text, params) {
   const q = await connect();
   // Local engines migrate lazily. On a hosted database, run `npm run migrate` at deploy time:
   // concurrent cold starts racing CREATE TABLE is not something to leave to chance.

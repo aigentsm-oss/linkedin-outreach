@@ -740,6 +740,22 @@ async function scoreQueue() {
   return { score: rows.filter((r) => !off.has(r.slug)) };
 }
 
+/**
+ * Posts the owner approved whose slot has come (or that have no slot), one per profile, for connected, active senders.
+ * A profile that posted in the last 4 hours waits, so approved posts go out spread over the day and not in a burst. The watcher publishes them.
+ */
+async function publishQueue() {
+  const off = await pausedSlugs();
+  const rows = await query(
+    `SELECT DISTINCT ON (p.id) p.slug, p.name, q.id AS post_id
+       FROM posts q JOIN profiles p ON p.id=q.profile_id
+       JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
+      WHERE q.status='approved' AND (q.slot_at IS NULL OR q.slot_at <= now())
+        AND NOT EXISTS (SELECT 1 FROM posts z WHERE z.profile_id=p.id AND z.status IN ('posted','measured') AND z.posted_at > now() - interval '4 hours')
+      ORDER BY p.id, q.slot_at NULLS FIRST, q.id`);
+  return { publish: rows.filter((r) => !off.has(r.slug)) };
+}
+
 /** Headline and About rewrites the owner approved and nobody applied yet, for connected, active senders. The watcher puts them on LinkedIn. */
 async function applyQueue() {
   const off = await pausedSlugs();
@@ -1678,6 +1694,7 @@ const FLEET = {
   pending_connections: pendingConnections,
   gcal_link: gcalLink,
   apply_queue: applyQueue,
+  publish_queue: publishQueue,
   version_applied: versionApplied,
   // Worker door: the owner closed the Google sign-in tab, so the ask ends and the card goes back to "Connect".
   async gcal_closed(b) {

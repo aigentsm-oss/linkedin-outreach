@@ -124,9 +124,17 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
     : kind === "apply"
     ? `The owner approved headline and About rewrites for the profile with slug "${slug}". Put them on LinkedIn. ` +
       `Get them with: echo {} | python fleet/fleet.py raw apply_queue --file -   and use the entry for this slug (each item has id, section and the exact text). ` +
-      `Read skills/li-fleet-onboard/SKILL.md, part D only (Apply headline and About), and follow it exactly: back up first, type the exact approved text, read it back and require an exact match, save, read the live page back, touch nothing else, never announce the change to the network. ` +
+      `Read skills/li-fleet-onboard/SKILL.md, part D only (Apply headline and About), and follow it: type the exact approved text, read it back and require an exact match, save, touch nothing else, never announce the change to the network. ` +
+      `Back up the current headline and About to .fleet-work/${slug}/backup-apply.txt (overwrite it; ignore the ~/.claude path in the skill). ` +
+      `If the editor or the live page ALREADY shows the exact approved text for an item, do not type or save again: just record it as applied. ` +
+      `Check the result by reopening the edit dialog and comparing its text with the approved text; a public profile page can hide or delay a section, so a missing About there is not a failure. ` +
       `The account is already connected and its Chrome window is open: use the mcp__browser__ tools. If LinkedIn shows a sign-in or security check, stop and change nothing. ` +
       `After EACH item is saved and verified, run: echo {"slug":"${slug}","id":<item id>} | python fleet/fleet.py raw version_applied --file -   Do not re-score; the dashboard asks for that itself. ` +
+      `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
+    : kind === "publish"
+    ? `The owner approved posts for the profile with slug "${slug}". Publish ONE now. ` +
+      `Read skills/li-fleet-posts/SKILL.md, step 10 only (Publish the posts the human approved), and follow it exactly for this slug: one post per run, exact approved text, picture from this profile's own bank, confirm it is live, then record it with fleet.py posted. ` +
+      `The account is already connected and its Chrome window is open: use the mcp__browser__ tools. If LinkedIn shows a warning, a sign-in or any security check, stop and publish nothing. Never click Post twice. ` +
       `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
     : kind === "score"
     ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
@@ -139,7 +147,9 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
     `The account is already connected and its Chrome window is open: use the mcp__browser__ tools, skip step 1 and step 8. ` +
     `Read BNI only if that profile has a BNI link and its BNI account is connected. Save the draft card with fleet.py card_save, then stop. ` +
     `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`;
-  return { args: ["-p", RULES_FIRST + prompt, "--model", process.env.SCAN_MODEL || "haiku", "--mcp-config", mcp, "--strict-mcp-config",
+  // Editing a live profile or publishing a post needs a stronger model than reading one. --setting-sources project: no user-level hooks or plugins in these runs (a fact-check hook was blocking their file and shell steps).
+  const model = kind === "apply" || kind === "publish" ? process.env.APPLY_MODEL || "sonnet" : process.env.SCAN_MODEL || "haiku";
+  return { args: ["-p", RULES_FIRST + prompt, "--model", model, "--setting-sources", "project", "--mcp-config", mcp, "--strict-mcp-config",
     "--allowedTools", "mcp__browser", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
@@ -176,7 +186,7 @@ export function regenCommand(job, base, token) {
     `OLD TEXT:\n${job.text}\n\n` +
     `Write JSON {"entity":"${job.entity}","id":${job.id},"text":"<the new text>"} to ${file}, then run: python fleet/fleet.py raw regen_apply --file ${file}\n` +
     `If it replies with an error, fix the text and run it again. Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Then stop.`;
-  return { args: ["-p", RULES_FIRST + prompt, "--model", process.env.REGEN_MODEL || "sonnet", "--allowedTools", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
+  return { args: ["-p", RULES_FIRST + prompt, "--model", process.env.REGEN_MODEL || "sonnet", "--setting-sources", "project", "--allowedTools", "Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"],
     env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: token } };
 }
 
@@ -202,7 +212,7 @@ const TOOLS = ["Read", "Write", "Edit", "Bash(python:*)", "Bash(python3:*)", "Ba
 /** Runs a headless Claude job with no browser. Success is decided by check(), which asks the dashboard. */
 function runAgent(prompt, model, env, base, check) {
   return new Promise((done) => {
-    const p = spawn("claude", ["-p", RULES_FIRST + prompt, "--model", model, "--allowedTools", ...TOOLS], { cwd: ROOT, env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: env.FLEET_TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn("claude", ["-p", RULES_FIRST + prompt, "--model", model, "--setting-sources", "project", "--allowedTools", ...TOOLS], { cwd: ROOT, env: { ...process.env, FLEET_API_URL: base, FLEET_TOKEN: env.FLEET_TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
     p.on("error", () => done(false));
@@ -418,12 +428,14 @@ async function main() {
         const { post = [] } = await api("post_queue").catch(() => ({}));
         const { pool = [] } = await api("pool_queue").catch(() => ({}));
         const { apply = [] } = await api("apply_queue").catch(() => ({})); // approved headline/About rewrites: the owner is waiting on these
-        const jobs = [...apply.map((x) => ({ x, kind: "apply" })), ...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...pool.map((x) => ({ x, kind: "pool" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
+        const { publish = [] } = await api("publish_queue").catch(() => ({})); // approved posts whose time has come
+        const jobs = [...apply.map((x) => ({ x, kind: "apply" })), ...publish.map((x) => ({ x, kind: "publish" })), ...scan.map((x) => ({ x, kind: "scan" })), ...score.map((x) => ({ x, kind: "score" })), ...pool.map((x) => ({ x, kind: "pool" })), ...study.map((x) => ({ x, kind: "study" })), ...post.map((x) => ({ x, kind: "post" }))];
         const job = jobs.find((j) => !(cooldown.get(j.kind + ":" + j.x.slug) > Date.now()));
         if (job) {
           const { x, kind } = job, key = kind + ":" + x.slug;
           scanning = key;
           const say = {
+            publish: [`Publishing an approved post for ${x.name} ...`, `Post published for ${x.name}.`],
             apply: [`Putting the approved headline/About on LinkedIn for ${x.name} ...`, `Profile updated for ${x.name}. A new score follows.`],
             scan: [`Scanning ${x.name} ...`, `Scan finished for ${x.name}. The draft card is on the dashboard.`],
             score: [`Scoring ${x.name} (approved voice card) ...`, `Score saved for ${x.name}. Rewrites wait on the Approvals page.`],

@@ -1077,3 +1077,15 @@ test("reply writer: off by default; draft waits for the owner; auto sends, excep
   assert.equal((await F("reply_draft", { slug: "rw", id: n.id, body: "understood, thanks for telling me." })).status, "awaiting_human", "a no always waits for the owner");
   await assert.rejects(() => U("set_limits", { reply_writer: "sometimes" }), /off, draft or auto/);
 });
+
+test("publish: an approved post is handed to the watcher once its profile is connected; after it posts, the next one waits", async () => {
+  await mkProfile("pu", "PU", ["pricing"]);
+  const body = "We cut proposal time from 5 hours to 20 minutes.\n\nThe fix was 1 template and a weekend.\nEvery client call since then starts from that page.\n\nWhat do you still rebuild every time?";
+  const q = await F("queue_post", { slug: "pu", theme: "pricing", post_type: "proof", body, humanizer_score: GOOD });
+  await F("account_status", { slug: "pu", provider: "linkedin", status: "connected" });
+  assert.deepEqual((await F("publish_queue", {})).publish, [], "not approved: nothing to publish");
+  await U("approve", { entity: "post", id: q.post_id });
+  assert.equal((await F("publish_queue", {})).publish[0].slug, "pu");
+  await F("record_posted", { slug: "pu", post_id: q.post_id, post_url: "https://www.linkedin.com/posts/pu_demo" });
+  assert.deepEqual((await F("publish_queue", {})).publish, [], "posted: nothing left to publish");
+});
