@@ -838,9 +838,10 @@ test("scheduler, picture matching, made pictures, notifications, score again", a
   await F("card_save", { slug: "sc", voice: "Short sentences. Plain words. Starts with a question. Never says synergy.", strategy: { sells: "x", network: ["Law"], wants: ["Clients"], gap_categories: ["Legal"], angle_map: { Legal: "Contracts take time." } } });
   await U("card_approve", { slug: "sc" });
   const wants = async () => (await F("post_queue")).post.find((s) => s.slug === "sc");
-  assert.equal((await wants()).need, 2, "no score yet: it still posts (posting runs at any score)");
+  assert.equal((await wants()).need, 4, "no score yet: it still posts (posting runs at any score), up to its own weekly target");
+  await query("INSERT INTO settings (key,value) VALUES ('post_week_max','2') ON CONFLICT (key) DO UPDATE SET value='2'");
   await F("audit_record", { slug: "sc", score: 80, breakdown: {} });
-  assert.equal((await wants()).need, 2, "weekly target 4 is capped at 2 a week");
+  assert.equal((await wants()).need, 2, "the owner cap of 2 a week holds the target of 4 down");
   const body = (n) => `Post number ${n}: a client asked why quotes take a week, and the honest answer cost us a deal worth ${n}0k.`;
   await F("queue_post", { slug: "sc", theme: "x", post_type: "proof", body: body(1), humanizer_score: GOOD });
   assert.equal((await wants()).need, 1);

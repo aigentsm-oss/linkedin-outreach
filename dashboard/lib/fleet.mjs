@@ -1050,11 +1050,11 @@ async function imageAddGenerated(b) {
 
 /**
  * Posting scheduler: profiles that are connected, have an approved card and are not paused (any score),
- * and have fewer posts this week than allowed. The allowance is the profile's weekly target, capped by the owner setting post_week_max (default 2).
+ * and have fewer posts this week than allowed. The allowance is the profile's weekly target, capped by the owner setting post_week_max (default 21, the most a profile may aim for).
  */
 async function postQueue() {
   const off = await pausedSlugs();
-  const max = await numSetting("post_week_max", 2, 0, 7);
+  const max = await numSetting("post_week_max", 21, 0, 21); // was 2 by default: it silently held every profile to 2 posts a week whatever its own target said
   const rows = await query(
     `SELECT p.slug, p.name, p.weekly_post_target AS target,
             (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status<>'rejected' AND q.created_at > now() - interval '7 days') AS recent
