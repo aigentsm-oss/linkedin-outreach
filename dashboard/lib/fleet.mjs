@@ -1043,7 +1043,7 @@ async function postQueue() {
     `SELECT p.slug, p.name, p.weekly_post_target AS target,
             (SELECT count(*)::int FROM posts q WHERE q.profile_id=p.id AND q.status<>'rejected' AND q.created_at > now() - interval '7 days') AS recent
        FROM profiles p JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
-      WHERE p.card_status='approved'`); // posting runs at any score: below the outreach score a profile posts and rebuilds itself first
+      WHERE p.card_status='approved' AND COALESCE(cardinality(p.themes), 0) > 0`); // posting runs at any score; no themes yet = nothing to write about (an alert asks the owner to add some): below the outreach score a profile posts and rebuilds itself first
   return { post: rows.filter((r) => !off.has(r.slug)).map((r) => ({ slug: r.slug, name: r.name, need: Math.min(r.target, max) - r.recent })).filter((r) => r.need > 0) };
 }
 
@@ -1394,7 +1394,7 @@ export async function replyRows(prospectId) {
 
 // ---------- notifications: one list of what needs the owner ----------
 
-const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed", "images_low", "meeting_proposed"]);
+const ACTIONABLE = new Set(["reply_waiting", "reply_failed", "signin_needed", "run_blocked", "card_draft", "pool_low", "roster_needed", "images_low", "meeting_proposed", "themes_needed"]);
 
 export async function notifications(limit = 50) {
   const out = [];
@@ -1417,6 +1417,7 @@ export async function notifications(limit = 50) {
     `SELECT e.at, e.detail, pr.id AS prospect_id, pr.name, p.name AS sender FROM events e JOIN profiles p ON p.id=e.profile_id JOIN prospects pr ON pr.id=(e.detail->>'prospect_id')::int
       WHERE e.kind='meeting_proposed' AND e.at >= now() - interval '7 days' ORDER BY e.at DESC LIMIT 10`);
   const cards = query("SELECT slug, name FROM profiles WHERE card_status='draft' ORDER BY id");
+  const bare = query("SELECT slug, name FROM profiles WHERE card_status='approved' AND COALESCE(cardinality(themes), 0) = 0 ORDER BY id");
   for (const r of await rep)
     out.push({ kind: r.status === "failed" ? "reply_failed" : "reply_waiting", at: r.at, href: `/inbox?lead=${r.prospect_id}`, reply_id: r.id,
       text: r.status === "failed" ? `Sending your reply to ${r.name || "a prospect"} failed: ${r.fail_note || "no reason given"}` : `${r.name || "A prospect"} replied to ${r.sender}. Your answer is waiting.`,
@@ -1427,6 +1428,8 @@ export async function notifications(limit = 50) {
   for (const m of await meets)
     out.push({ kind: "meeting_proposed", at: m.at, href: `/inbox?lead=${m.prospect_id}`, text: m.detail.kind === "link" ? `${m.name || "A prospect"} sent ${m.sender} a meeting link: ${m.detail.link}` : `${m.name || "A prospect"} wants to meet ${m.sender}. Reply with a time.` });
   for (const c of await cards) out.push({ kind: "card_draft", at: new Date(), href: `/profiles/${c.slug}`, text: `${c.name}'s strategy card is a draft. Approve it to start outreach.` });
+  const off0 = await pausedSlugs();
+  for (const c of (await bare).filter((x) => !off0.has(x.slug))) out.push({ kind: "themes_needed", at: new Date(), href: "/performance", text: `${c.name} has no post themes yet, so no posts are written. Add 1 to 4 themes in Performance.` });
   // Picture bank: low or empty for a profile that posts, and pictures the machine made because none fitted.
   try {
     const off = await pausedSlugs();

@@ -197,7 +197,7 @@ function runRegen(job, env, base) {
   });
 }
 
-const TOOLS = ["Read", "Write", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"];
+const TOOLS = ["Read", "Write", "Edit", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)", "Bash(echo:*)", "--permission-mode", "dontAsk"];
 
 /** Runs a headless Claude job with no browser. Success is decided by check(), which asks the dashboard. */
 function runAgent(prompt, model, env, base, check) {

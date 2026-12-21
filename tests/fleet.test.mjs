@@ -1010,6 +1010,18 @@ test("apply: an approved headline goes to the watcher and marking it done asks f
   assert.equal((await F("pool_queue", {})).pool[0]?.slug, "ap", "at 70 or more it fills the pool");
 });
 
+test("no themes: no post job, and an alert asks the owner for themes", async () => {
+  const { notifications } = await import("../dashboard/lib/fleet.mjs");
+  await mkProfile("nt", "NT", []);
+  await query("UPDATE profiles SET card_status='approved' WHERE slug='nt'");
+  await F("account_status", { slug: "nt", provider: "linkedin", status: "connected" });
+  assert.ok(!(await F("post_queue", {})).post.some((x) => x.slug === "nt"));
+  assert.ok((await notifications(50)).some((n) => n.kind === "themes_needed" && /NT/.test(n.text)));
+  await U("theme_add", { slug: "nt", theme: "eCommerce profit" });
+  assert.ok((await F("post_queue", {})).post.some((x) => x.slug === "nt"));
+  assert.ok(!(await notifications(50)).some((n) => n.kind === "themes_needed"));
+});
+
 test("google sign-in: the owner asks, the watcher gets a signed link in the profile window, saving clears the ask", async () => {
   process.env.GOOGLE_CLIENT_ID = "id"; process.env.GOOGLE_CLIENT_SECRET = "sec";
   const { gcalSave, gcalStatus } = await import("../dashboard/lib/fleet.mjs");
