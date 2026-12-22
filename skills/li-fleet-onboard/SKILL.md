@@ -212,7 +212,14 @@ the user has not confirmed.
    the banner and photo), Featured, Experience, Skills, Recommendations and Activity first.
    A part that is empty on the page scores 0 and says so. Never leave a part out of the
    breakdown: a missing part counts as 0 and drags a good profile down unfairly.
-2. Rewrite the **headline** and **About** only, fix-first. Use facts from the page
+2. Write rewrites for **headline**, **about**, **experience** (the current role's description only)
+   and **banner** (one line of up to 90 characters, the offer plus how to reach them), fix-first. The goal of
+   every one: a stranger in the profile's `audience` understands in seconds what this person can do for
+   them and wants to connect. The profile's `sells` and `audience` set the direction, even when the page
+   still describes an older job or field: lead with the current offer and use older work only as proof.
+   If the page lacks a new company or role the owner mentions, say so and ask; never add a position,
+   employer or job title. Put ideas for Featured, Skills, photo, recommendations and contact in the
+   breakdown notes (the owner does those by hand). Use facts from the page
    (projects, tools, real numbers). Never invent a number or claim. If a needed
    number is unknown, drop the line; never leave a `{{placeholder}}`.
 3. Run every rewrite through `li-human`. `fleet.py score` runs the real detector.
@@ -227,7 +234,12 @@ the user has not confirmed.
    Payload: `{"slug","score","breakdown":{...},"versions":[{"section","before","after","humanizer_score"}]}`.
    Every version needs a real `humanizer_score`.
 
-**D. Apply headline and About (the only fields Claude edits).**
+**D. Apply the approved rewrites (headline, About, current experience description, banner: the only fields Claude edits).**
+Apply only the items you were given. For **experience**: open the current role's edit dialog, change the
+Description only (never title, employer, dates or location), make sure "Notify network" is OFF, type,
+read back, save. For **banner**: in a new blank browser tab sized 1584x396, draw the approved line with
+`browser_evaluate` (large plain type on a dark solid background, kept clear of the lower left where the
+photo sits), screenshot it to `.fleet-work/<slug>/banner.png`, save a screenshot of the old banner first, then upload the new one through the profile's banner edit control and check it shows.
 1. **Back up first:** save the current headline and About to
    `~/.claude/linkedin/profile-<slug>/backup-*-before-<date>.txt`.
 2. Headline: open `linkedin.com/in/<slug>/edit/intro/`. The Headline field is a
@@ -245,8 +257,8 @@ the user has not confirmed.
    Save button's actual position**; a stale position can hit another field (the
    Country box opened once). Confirm the editor closed.
 5. **Read the live profile page back** and check the saved headline and About.
-6. Touch nothing else: not the name fields, location, Featured, banner, photo,
-   experience, skills, "Open to work", or the notify-network option. Do not click
+6. Touch nothing else: not the name fields, location, Featured, photo, job titles,
+   employers, dates, skills, "Open to work", or the notify-network option. Do not click
    any prompt that would announce the change to the user's network.
 
 **E. Re-score and report.** Record the new score with `audit_record`. Show: the score

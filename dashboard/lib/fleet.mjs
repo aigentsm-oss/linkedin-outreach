@@ -756,13 +756,15 @@ async function publishQueue() {
   return { publish: rows.filter((r) => !off.has(r.slug)) };
 }
 
-/** Headline and About rewrites the owner approved and nobody applied yet, for connected, active senders. The watcher puts them on LinkedIn. */
+const APPLIES = "^(headline|about|experience|banner)"; // sections the machine can put on LinkedIn itself
+
+/** Rewrites the owner approved and nobody applied yet, for connected, active senders. The watcher puts them on LinkedIn. */
 async function applyQueue() {
   const off = await pausedSlugs();
   const rows = await query(
     `SELECT p.slug, p.name, v.id, v.section, v.after_text AS text FROM profile_versions v JOIN profiles p ON p.id=v.profile_id
        JOIN connected_accounts a ON a.profile_id=p.id AND a.provider='linkedin' AND a.status='connected'
-      WHERE v.approval='approved' AND v.applied_at IS NULL AND lower(v.section) ~ '^(headline|about)' ORDER BY v.id`);
+      WHERE v.approval='approved' AND v.applied_at IS NULL AND lower(v.section) ~ $1 ORDER BY v.id`, [APPLIES]);
   const by = new Map();
   for (const r of rows.filter((x) => !off.has(x.slug))) (by.get(r.slug) || by.set(r.slug, { slug: r.slug, name: r.name, items: [] }).get(r.slug)).items.push({ id: r.id, section: r.section, text: r.text });
   return { apply: [...by.values()] };
@@ -774,7 +776,7 @@ async function versionApplied(b) {
   const r = await query("UPDATE profile_versions SET applied_at=now() WHERE id=$1 AND profile_id=$2 AND approval='approved' RETURNING id", [Number(b.id) || 0, p.id]);
   if (!r.length) throw new FleetError("only an approved rewrite of this profile can be marked applied", 409);
   await log(p.id, "profile_applied", { version_id: r[0].id });
-  const left = await query("SELECT 1 FROM profile_versions WHERE profile_id=$1 AND approval='approved' AND applied_at IS NULL LIMIT 1", [p.id]);
+  const left = await query("SELECT 1 FROM profile_versions WHERE profile_id=$1 AND approval='approved' AND applied_at IS NULL AND lower(section) ~ $2 LIMIT 1", [p.id, APPLIES]);
   if (!left.length && (p.score == null || p.score < p.outreach_unlock)) await setSetting(`score_redo:${p.slug}`, "1");
   return { ok: true };
 }

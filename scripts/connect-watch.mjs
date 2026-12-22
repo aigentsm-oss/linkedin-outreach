@@ -122,9 +122,9 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
       `Never send a connection request or a message from this job. ` +
       `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
     : kind === "apply"
-    ? `The owner approved headline and About rewrites for the profile with slug "${slug}". Put them on LinkedIn. ` +
+    ? `The owner approved profile rewrites (headline, About, current experience description, banner) for the profile with slug "${slug}". Put them on LinkedIn. ` +
       `Get them with: echo {} | python fleet/fleet.py raw apply_queue --file -   and use the entry for this slug (each item has id, section and the exact text). ` +
-      `Read skills/li-fleet-onboard/SKILL.md, part D only (Apply headline and About), and follow it: type the exact approved text, read it back and require an exact match, save, touch nothing else, never announce the change to the network. ` +
+      `Read skills/li-fleet-onboard/SKILL.md, part D only (Apply the approved rewrites), and follow it: type the exact approved text, read it back and require an exact match, save, touch nothing else, never announce the change to the network. ` +
       `Back up the current headline and About to .fleet-work/${slug}/backup-apply.txt (overwrite it; ignore the ~/.claude path in the skill). ` +
       `If the editor or the live page ALREADY shows the exact approved text for an item, do not type or save again: just record it as applied. ` +
       `Check the result by reopening the edit dialog and comparing its text with the approved text; a public profile page can hide or delay a section, so a missing About there is not a failure. ` +
@@ -140,7 +140,7 @@ export function scanCommand(slug, base, token, port, kind = "scan") {
     ? `Read skills/li-fleet-onboard/SKILL.md, part C only (Score and rewrite), for the profile with slug "${slug}". ` +
       `Its voice card is already approved: read it with python fleet/fleet.py context ${slug}. The account is already connected and its Chrome window is open: use the mcp__browser__ tools. ` +
       `Score with li-profile, and score ALL 12 parts: before you score, open and look at the top card (take a screenshot for the banner and photo), Featured, Experience, Skills, Recommendations and recent Activity. ` +
-      `A part that is empty on the profile scores 0 with a note; never leave a part out of the breakdown. Then write the headline and About rewrites in that voice, record them with fleet.py raw audit_record, then stop. ` +
+      `A part that is empty on the profile scores 0 with a note; never leave a part out of the breakdown. Then write the headline, about, experience and banner rewrites in that voice, aimed at the profile's sells and audience, record them with fleet.py raw audit_record, then stop. ` +
       `Do NOT apply anything to LinkedIn: the owner approves the rewrites on the Approvals page first. ` +
       `Run shell commands from the current folder as plain "python ..." with no cd and no chaining. Write temporary files only under .fleet-work/.`
     : `Read skills/li-fleet-scan/SKILL.md and follow it for the profile with slug "${slug}" only. ` +
